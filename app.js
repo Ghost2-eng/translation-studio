@@ -1868,8 +1868,8 @@ init();
    21) الشاشة البسيطة: نص أو ملف → ترجمة → تنزيل بنفس الصيغة
    ------------------------------------------------------------ */
 
-const FORMAT_LABEL = { docx: "Word", txt: "نص", html: "HTML", md: "Markdown", srt: "SRT" };
-const FORMAT_EXT = { docx: "docx", txt: "txt", html: "html", md: "md", srt: "srt" };
+const FORMAT_LABEL = { docx: "Word", txt: "نص", html: "HTML", md: "Markdown", srt: "SRT", pdf: "PDF" };
+const FORMAT_EXT = { docx: "docx", txt: "txt", html: "html", md: "md", srt: "srt", pdf: "pdf" };
 const READY_FORMATS = Object.keys(FORMAT_LABEL);
 
 const quick = { source: "", result: "", format: "docx", fileName: "", fileBytes: null, outBytes: null };
@@ -2140,6 +2140,10 @@ ${text}
 async function handleQuickDownload() {
   const fmt = quick.format;
   const label = FORMAT_LABEL[fmt] || fmt;
+  if (fmt === "pdf") {
+    printTranslation();
+    return;
+  }
   const base = slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
   if (fmt === "docx") {
     const bytes =
@@ -2169,6 +2173,10 @@ async function handleQuickDownload() {
 
 async function handleQuickFile(file) {
   if (!file) return;
+  if (quick.format === "pdf") {
+    quickNote("info", "استخراج نص من PDF مش متاح بعد. الصق النص، أو ارفع Word، والتنزيل PDF شغال من زر «نزّل PDF».");
+    return;
+  }
   const ext = (file.name.split(".").pop() || "").toLowerCase();
   const expected = FORMAT_EXT[quick.format];
   if (ext !== expected && !(expected === "html" && ext === "htm")) {
