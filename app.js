@@ -7,7 +7,7 @@ import {
   LANGS, DOMAINS, TONES, FORMALITY, STYLE_MODES, VARIANTS, CATEGORIES, SEVERITY,
   langLabel, domainLabel, toneLabel, formalityLabel, styleModeLabel, variantLabel,
   categoryLabel, severityLabel, countWords, escapeHtml, parseJsonLoose, diffHtml,
-  buildDocx, buildProjectTxt, buildReviewTxt, projectToDocxBlocks, reviewToDocxBlocks,
+  buildDocx, buildProjectTxt, buildReviewTxt, projectToDocxBlocks, reviewToDocxBlocks, zipStore,
   slugify, estimateTokens, projectMetaLines, analysisLines,
 } from "./lib.js";
 
@@ -2153,7 +2153,9 @@ async function handleQuickDownload() {
     printTranslation();
     return;
   }
-  const base = slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
+  const base = quick.fileName
+    ? slugify(quick.fileName.replace(/\.[^.]+$/, ""), "translation")
+    : slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
   if (fmt === "docx") {
     const bytes =
       quick.outBytes ||
