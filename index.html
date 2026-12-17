@@ -51,24 +51,9 @@
           </select>
         </div>
         <div class="field">
-          <label for="quickFormat">الصيغة — للرفع والتنزيل</label>
-          <select id="quickFormat">
-            <option value="docx" selected>Word (DOCX) — بتنسيق محفوظ</option>
-            <option value="txt">نص (TXT)</option>
-            <option value="html">HTML</option>
-            <option value="md">Markdown</option>
-            <option value="srt">ترجمة SRT</option>
-            <option value="pdf">PDF — تنزيل</option>
-            <option value="rtf" disabled>RTF — مش متاح بعد</option>
-            <option value="xlsx" disabled>Excel (XLSX) — مش متاح بعد</option>
-            <option value="pptx" disabled>PowerPoint (PPTX) — مش متاح بعد</option>
-            <option value="odt" disabled>ODT — مش متاح بعد</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>أو ارفع ملف بنفس الصيغة</label>
+          <label>أو ارفع ملف (Word أو نص)</label>
           <div class="input-row">
-            <input id="quickFile" type="file" accept=".docx,.txt,.html,.htm" class="file-input">
+            <input id="quickFile" type="file" accept=".docx,.txt,.html,.htm,.md,.srt" class="file-input">
             <button class="ghost small" id="btnPickFile" type="button">اختيار ملف</button>
             <span class="muted small" id="quickFileName">مفيش ملف</span>
           </div>
@@ -79,10 +64,26 @@
       <div id="quickStatus" class="mt8"></div>
 
       <div class="result-wrap" id="quickResultWrap" hidden>
-        <div class="card-head"><h2>الترجمة</h2><span class="muted small" id="quickMeta"></span></div>
+        <div class="card-head result-head">
+          <h2>الترجمة</h2>
+          <span class="muted small" id="quickMeta"></span>
+          <button class="ghost small copy-btn" id="btnQuickCopy" type="button">انسخ</button>
+        </div>
         <div class="doc-text result-box" id="quickResult" dir="auto"></div>
-        <div class="actions mt16">
-          <button class="ghost small" id="btnQuickCopy" type="button">انسخ</button>
+        <div class="dl-bar">
+          <span class="muted small dl-label">نزّل كـ</span>
+          <select id="quickFormat" aria-label="صيغة التنزيل">
+            <option value="docx" selected>Word (DOCX)</option>
+            <option value="txt">نص (TXT)</option>
+            <option value="html">HTML</option>
+            <option value="md">Markdown</option>
+            <option value="srt">SRT</option>
+            <option value="pdf">PDF</option>
+            <option value="rtf" disabled>RTF — مش متاح بعد</option>
+            <option value="xlsx" disabled>Excel — مش متاح بعد</option>
+            <option value="pptx" disabled>PowerPoint — مش متاح بعد</option>
+            <option value="odt" disabled>ODT — مش متاح بعد</option>
+          </select>
           <button class="primary small" id="btnQuickDownload" type="button">نزّل Word</button>
         </div>
       </div>
