@@ -405,3 +405,19 @@ button:disabled:hover{border-color:var(--line);color:inherit}
   #printArea .p-ltr{direction:ltr;text-align:left}
   @page{margin:18mm 16mm}
 }
+
+
+/* الترجمة هي البطل: مربع النتيجة ظاهر على طول + شريط تنزيل صغير */
+.result-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.result-head h2{margin:0}
+.result-head #quickMeta{margin-inline-start:auto}
+.copy-btn{white-space:nowrap}
+.result-box.is-loading{color:var(--muted,#8b93a7);font-style:italic}
+.dl-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)}
+.dl-bar .dl-label{opacity:.75}
+.dl-bar select{max-width:190px;padding:6px 10px;font-size:.85rem}
+.dl-bar .primary.small{padding:8px 14px}
+@media (max-width:560px){
+  .dl-bar{justify-content:space-between}
+  .dl-bar select{flex:1 1 auto;max-width:none}
+}
