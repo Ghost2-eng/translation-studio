@@ -397,7 +397,7 @@ button:disabled:hover{border-color:var(--line);color:inherit}
   .topbar,.foot,.toasts,.modal,.advanced-box,.mobile-pane-switch,
   .view,.skip-link{display:none !important}
   #printArea{display:block !important;padding:0;margin:0;color:#000}
-  #printArea .p-title{font-family:"Cairo",Arial,sans-serif;font-size:16pt;font-weight:700;margin:0 0 4pt}
+  #printArea .p-title{font-family:"Cairo",Arial,sans-serif;font-size:16pt;font-weight:700;margin:0 0 4pt;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
   #printArea .p-meta{font-family:"Cairo",Arial,sans-serif;font-size:9pt;color:#555;margin:0 0 14pt}
   #printArea p{font-family:"Cairo",Arial,sans-serif;font-size:12pt;line-height:1.95;margin:0 0 10pt;
     white-space:pre-wrap;word-break:break-word;orphans:2;widows:2}
