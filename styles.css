@@ -414,10 +414,12 @@ button:disabled:hover{border-color:var(--line);color:inherit}
 .copy-btn{white-space:nowrap}
 .result-box.is-loading{color:var(--muted,#8b93a7);font-style:italic}
 .dl-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)}
-.dl-bar .dl-label{opacity:.75}
-.dl-bar select{max-width:190px;padding:6px 10px;font-size:.85rem}
-.dl-bar .primary.small{padding:8px 14px}
+.dl-bar .dl-label{opacity:.75;white-space:nowrap;flex:0 0 auto}
+.dl-bar select{max-width:190px;min-width:130px;padding:6px 10px;font-size:.85rem;flex:0 1 auto}
+.dl-bar .primary.small{padding:8px 14px;white-space:nowrap;flex:0 0 auto}
 @media (max-width:560px){
-  .dl-bar{justify-content:space-between}
-  .dl-bar select{flex:1 1 auto;max-width:none}
+  .dl-bar{gap:8px;justify-content:flex-start}
+  .dl-bar .dl-label{width:100%;margin-bottom:2px}
+  .dl-bar select{flex:1 1 120px;max-width:none;min-width:0}
+  .dl-bar .primary.small{flex:1 1 auto;text-align:center}
 }
