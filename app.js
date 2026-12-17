@@ -1710,7 +1710,7 @@ async function runConnectionTest() {
         body: {
           model: form.model,
           messages: [{ role: "user", content: "اكتب كلمة واحدة فقط: تم" }],
-          max_tokens: 16,
+          max_tokens: 96,
           temperature: 0,
         },
         apiKey: form.apiKey,
@@ -1721,10 +1721,19 @@ async function runConnectionTest() {
         (res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || "";
       const loadingEl = host.querySelector(".loading");
       if (loadingEl) loadingEl.remove();
+      const replyText = String(reply || "").trim();
       host.appendChild(
-        banner("ok", `الموديل «${form.model}» رد على طلب تجربة.`, {
-          detail: reply ? "رد الموديل: " + String(reply).trim() : "الرد وصل من غير نص.",
-        })
+        banner(
+          replyText ? "ok" : "info",
+          replyText
+            ? `الموديل «${form.model}» رد على طلب تجربة.`
+            : `الموديل «${form.model}» رد على الطلب لكن من غير نص.`,
+          {
+            detail: replyText
+              ? "رد الموديل: " + replyText
+              : "ده بيحصل مع موديلات التفكير لما تكون التوكينات قليلة، أو مع موديل مش متخصص في المحادثة. جرّب موديل تاني زي openai/gpt-oss-120b، أو جرّب الترجمة نفسها — الترجمة مش محدودة بتوكينات التجربة.",
+          }
+        )
       );
     } else {
       host.appendChild(
