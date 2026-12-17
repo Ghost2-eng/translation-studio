@@ -60,7 +60,7 @@ function toast(message, kind = "") {
   if (!wrap) return;
   const last = wrap.lastElementChild;
   if (last && last.textContent === message) return;
-  while (wrap.children.length >= 3) wrap.firstElementChild.remove();
+  while (wrap.children.length >= 2) wrap.firstElementChild.remove();
   const el = document.createElement("div");
   el.className = "toast" + (kind ? " " + kind : "");
   el.textContent = message;
@@ -69,7 +69,7 @@ function toast(message, kind = "") {
     el.style.opacity = "0";
     el.style.transition = "opacity .25s";
     setTimeout(() => el.remove(), 260);
-  }, kind === "error" ? 6000 : 3200);
+  }, kind === "error" ? 5000 : 2200);
 }
 
 function banner(kind, message, { detail = "", actions = [] } = {}) {
@@ -1370,11 +1370,9 @@ async function startAnalysis(form, host, force) {
     await persist();
     host.replaceChildren();
     setView("work");
-    toast("تم التحليل. راجع التحليل قبل الترجمة.", "ok");
   } catch (err) {
     host.replaceChildren();
     host.appendChild(apiErrorBanner(err, { retry: () => startAnalysis(form, host, force) }));
-    toast("التحليل ماحصلش. الرسالة التفصيلية تحت.", "error");
   } finally {
     setBusy(false);
   }
@@ -1429,11 +1427,9 @@ async function handleTranslate() {
         banner("info", "الموديل رجّع بعض الصيغ ناقصة: " + missing.map(variantLabel).join("، ") + ". أعد الترجمة لو محتاجها.")
       );
     }
-    toast("تمت الترجمة.", "ok");
   } catch (err) {
     host.replaceChildren();
     host.appendChild(apiErrorBanner(err, { retry: () => handleTranslate() }));
-    toast("الترجمة ماحصلتش. الرسالة التفصيلية فوق.", "error");
   } finally {
     setBusy(false);
   }
@@ -1478,14 +1474,9 @@ async function handleReview() {
     host.replaceChildren();
     renderWork();
     setView("review");
-    toast(
-      review.errors.length ? `المراجعة رصدت ${review.errors.length} ملاحظة.` : "المراجعة خلصت من غير ملاحظات.",
-      "ok"
-    );
   } catch (err) {
     host.replaceChildren();
     host.appendChild(apiErrorBanner(err, { retry: () => handleReview() }));
-    toast("المراجعة ماحصلتش. الرسالة التفصيلية فوق.", "error");
   } finally {
     setBusy(false);
   }
@@ -1844,7 +1835,7 @@ function wireEvents() {
       toast("مفيش مفتاح محفوظ أصلًا.");
       return;
     }
-    const ok = window.confirm("هيتم مسح المفتاح من localStorage على هذا المتصفح. متأكد؟");
+    const ok = window.confirm("هيتم مسح المفتاح من localStorage على هذا المتصفح، وهتحتاج تدخله تاني. متأكد؟");
     if (!ok) return;
     saveSettings({ apiKey: "" });
     $("#apiKey").value = "";
@@ -1872,3 +1863,399 @@ function init() {
 }
 
 init();
+
+/* ------------------------------------------------------------
+   21) الشاشة البسيطة: نص أو ملف → ترجمة → تنزيل بنفس الصيغة
+   ------------------------------------------------------------ */
+
+const FORMAT_LABEL = { docx: "Word", txt: "نص", html: "HTML", md: "Markdown", srt: "SRT" };
+const FORMAT_EXT = { docx: "docx", txt: "txt", html: "html", md: "md", srt: "srt" };
+const READY_FORMATS = Object.keys(FORMAT_LABEL);
+
+const quick = { source: "", result: "", format: "docx", fileName: "", fileBytes: null, outBytes: null };
+
+function quickNote(kind, message, { detail = "", actions = [] } = {}) {
+  const host = $("#quickStatus");
+  host.replaceChildren();
+  if (!message) return;
+  host.appendChild(banner(kind, message, { detail, actions }));
+}
+
+function quickLoading(message) {
+  const host = $("#quickStatus");
+  host.replaceChildren();
+  host.appendChild(loadingRow(message));
+}
+
+async function inflateRaw(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function unzipAll(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= 0 && i > bytes.length - 66000; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("الملف مش ZIP صالح (مش ملف Office؟)");
+  const count = view.getUint16(eocd + 10, true);
+  let ptr = view.getUint32(eocd + 16, true);
+  const entries = new Map();
+  for (let n = 0; n < count; n++) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) throw new Error("فهرس ZIP تالف");
+    const method = view.getUint16(ptr + 10, true);
+    const compSize = view.getUint32(ptr + 20, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const localOff = view.getUint32(ptr + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+    const lNameLen = view.getUint16(localOff + 26, true);
+    const lExtraLen = view.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    const raw = bytes.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) data = await inflateRaw(raw);
+    else throw new Error("طريقة ضغط غير مدعومة في الملف: " + method);
+    entries.set(name, data);
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+function ensureRtl(node) {
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const run = node.parentNode;
+  if (!run || run.localName !== "r") return;
+  let rPr = Array.from(run.childNodes).find((n) => n.localName === "rPr");
+  if (!rPr) {
+    rPr = node.ownerDocument.createElementNS(W, "w:rPr");
+    run.insertBefore(rPr, run.firstChild);
+  }
+  if (!Array.from(rPr.childNodes).some((n) => n.localName === "rtl")) {
+    rPr.appendChild(node.ownerDocument.createElementNS(W, "w:rtl"));
+  }
+}
+
+async function translateArray(items, targetLang, extra = "") {
+  const out = [];
+  const CHUNK = 25;
+  for (let i = 0; i < items.length; i += CHUNK) {
+    const chunk = items.slice(i, i + CHUNK);
+    const system =
+      "أنت مترجم محترف. هتاخد مصفوفة نصوص من مستند واحد وترجمها كلها للغة المطلوبة. " +
+      'ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب. ' +
+      "ممنوع تدمج عنصرين أو تقسّم عنصر. العنصر الفاضي يرجّع فاضي. ممنوع تترجم الأرقام أو المعادلات أو الأكواد، وسيبها زي ما هي.";
+    const user = `اللغة الهدف: ${languageName(targetLang)}.
+${extra}
+عدد العناصر: ${chunk.length}
+العناصر:
+${JSON.stringify(chunk)}`;
+    const { content } = await chatComplete({
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      json: true,
+      temperature: 0.2,
+    });
+    const parsed = parseJsonLoose(content);
+    const arr = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
+    if (!arr || arr.length !== chunk.length) {
+      throw new ApiError(`الموديل رجّع عدد نصوص مختلف (${arr ? arr.length : 0} بدل ${chunk.length}). جرّب تاني.`, {
+        kind: "shape",
+        detail: String(content).slice(0, 600),
+      });
+    }
+    out.push(...arr.map((v) => (typeof v === "string" ? v : String(v == null ? "" : v))));
+  }
+  return out;
+}
+
+async function translateDocxBytes(bytes, targetLang) {
+  const entries = await unzipAll(bytes);
+  const docKey = "word/document.xml";
+  if (!entries.has(docKey)) throw new Error("الملف مش مستند Word صالح (مفيش word/document.xml).");
+  const xmlText = new TextDecoder().decode(entries.get(docKey));
+  const xml = new DOMParser().parseFromString(xmlText, "application/xml");
+  if (xml.getElementsByTagName("parsererror").length) throw new Error("محتوى المستند مش XML صالح.");
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const nodes = Array.from(xml.getElementsByTagNameNS(W, "t"));
+  const idx = nodes.map((n, i) => i).filter((i) => (nodes[i].textContent || "").trim().length > 0);
+  if (!idx.length) throw new Error("مفيش نص قابل للترجمة في المستند.");
+  const translated = await translateArray(
+    idx.map((i) => nodes[i].textContent),
+    targetLang,
+    "دي فقرات من مستند Word، حافظ على الترقيم والرموز."
+  );
+  idx.forEach((nodeIdx, k) => {
+    nodes[nodeIdx].textContent = translated[k];
+    if (targetLang === "ar") ensureRtl(nodes[nodeIdx]);
+  });
+  let outXml = new XMLSerializer().serializeToString(xml);
+  if (!outXml.startsWith("<?xml")) outXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + outXml;
+  entries.set(docKey, new TextEncoder().encode(outXml));
+  return zipStore(Array.from(entries).map(([name, data]) => ({ name, data })));
+}
+
+async function translateHtmlString(html, targetLang) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) =>
+      n.nodeValue && n.nodeValue.trim() && !["SCRIPT", "STYLE"].includes(n.parentNode.nodeName)
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT,
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  if (!nodes.length) throw new Error("مفيش نص قابل للترجمة في ملف HTML.");
+  const translated = await translateArray(nodes.map((n) => n.nodeValue), targetLang, "دي نصوص من صفحة HTML.");
+  nodes.forEach((n, i) => { n.nodeValue = translated[i]; });
+  return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+}
+
+async function translateSrtString(text, targetLang) {
+  const blocks = text.replace(/\r/g, "").split(/\n{2,}/).filter((b) => b.trim());
+  const payload = [];
+  const map = [];
+  blocks.forEach((block, bi) => {
+    const lines = block.split("\n");
+    const start = /^\d+$/.test(lines[0].trim()) ? 2 : 1;
+    for (let i = start; i < lines.length; i++) {
+      if (lines[i].trim()) { payload.push(lines[i]); map.push([bi, i]); }
+    }
+  });
+  if (!payload.length) throw new Error("مفيش نصوص ترجمة في ملف SRT.");
+  const translated = await translateArray(payload, targetLang, "دي نصوص ترجمة فيديو (SRT) بدون أرقام التوقيت.");
+  const rebuilt = blocks.map((b) => b.split("\n"));
+  map.forEach(([bi, li], k) => { rebuilt[bi][li] = translated[k]; });
+  return rebuilt.map((lines) => lines.join("\n")).join("\n\n") + "\n";
+}
+
+function updateQuickFormat() {
+  quick.format = $("#quickFormat").value;
+  const label = FORMAT_LABEL[quick.format] || quick.format;
+  $("#btnQuickDownload").textContent = "نزّل " + label;
+  $("#quickFile").setAttribute("accept", "." + (FORMAT_EXT[quick.format] || "docx"));
+  const ready = READY_FORMATS.includes(quick.format);
+  $("#btnQuickTranslate").disabled = !ready;
+  $("#btnPickFile").disabled = !ready;
+  if (!ready) quickNote("info", `صيغة ${quick.format.toUpperCase()} مش متاحة بعد في الرفع ولا التنزيل. اختار صيغة متاحة.`);
+  else quickNote("", "");
+}
+
+async function handleQuickTranslate() {
+  const text = $("#quickText").value.trim();
+  const targetLang = $("#quickLang").value;
+  if (!text && !quick.fileBytes) {
+    quickNote("error", "الصق نص أو ارفع ملف الأول.");
+    $("#quickText").focus();
+    return;
+  }
+  const problem = settingsProblem();
+  if (problem) {
+    quickNote("info", problem, { actions: [{ label: "افتح الإعدادات", onClick: () => setView("settings") }] });
+    return;
+  }
+  setBusy(true);
+  $("#btnQuickTranslate").disabled = true;
+  $("#quickResultWrap").hidden = true;
+  try {
+    if (quick.fileBytes) {
+      quickLoading("بيتم ترجمة الملف…");
+      let outBytes = null;
+      let outText = null;
+      if (quick.format === "docx") outBytes = await translateDocxBytes(quick.fileBytes, targetLang);
+      else if (quick.format === "html") outText = await translateHtmlString(new TextDecoder().decode(quick.fileBytes), targetLang);
+      else if (quick.format === "srt") outText = await translateSrtString(new TextDecoder().decode(quick.fileBytes), targetLang);
+      else outText = (await translateArray([new TextDecoder().decode(quick.fileBytes)], targetLang, "دي نص كامل من ملف."))[0];
+      quick.source = text || "(ملف: " + quick.fileName + ")";
+      quick.result = outText != null ? outText : "(تمت ترجمة الملف بنفس التنسيق)";
+      quick.outBytes = outBytes;
+      quickNote("ok", "خلصت الترجمة. نزّل الملف من تحت.");
+    } else {
+      quickLoading("بيتم الترجمة…");
+      const messages = [
+        {
+          role: "system",
+          content:
+            'أنت مترجم ومحرر محترف. قبل ما تترجم، حلّل النص بصمت في دماغك: نوعه، تخصصه، ' +
+            "الجمهور المستهدف، النبرة، مستوى الرسمية، والمصطلحات الأساسية، وطبّق كل ده على الترجمة " +
+            'بدون ما تعرض أي خطوة وسيطة. ترد بكائن JSON واحد فقط: {"translation":"..."} بدون أي نص إضافي. ' +
+            "الترجمة لازم تكون نهائية ومصقولة بأعلى جودة: سليمة لغويًا، طبيعية في اللغة الهدف، أمينة للمعنى. " +
+            "حافظ على فواصل الفقرات، وممنوع تترجم الأرقام أو الأسماء أو الأكواد أو المعادلات، وممنوع تضيف أو تحذف معنى.",
+        },
+        {
+          role: "user",
+          content: `ترجم النص التالي إلى ${languageName(targetLang)} (${targetLang === "en-US" ? "إملاء أمريكي" : targetLang === "en-GB" ? "إملاء بريطاني" : "فصحى معاصرة"}).
+
+النص:
+"""
+${text}
+"""`,
+        },
+      ];
+      const { content } = await chatComplete({ messages, json: true, temperature: 0.25 });
+      const parsed = parseJsonLoose(content);
+      const translation =
+        (parsed && (parsed.translation || parsed.text || parsed.output)) || (typeof parsed === "string" ? parsed : "");
+      if (!String(translation).trim()) throw shapeError(content);
+      quick.source = text;
+      quick.result = String(translation).trim();
+      quick.outBytes = null;
+      quickNote("ok", "خلصت الترجمة.");
+    }
+    $("#quickResult").textContent = quick.result;
+    $("#quickMeta").textContent = RLM + `اللغة الهدف: ${languageName(targetLang)} · ${countWords(quick.source)} كلمة`;
+    $("#quickResultWrap").hidden = false;
+    $("#quickResultWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    const proj = makeProject({
+      sourceText: quick.source,
+      sourceLang: "auto",
+      targetLang,
+      domain: "general",
+      audience: "",
+      tone: "neutral",
+      formality: "medium",
+      styleMode: "balanced",
+    });
+    proj.translation = { faithful: "", natural: quick.result, editorial: "", differences: [] };
+    proj.model = state.settings.model || "";
+    setStatus(proj, "translated");
+    await dbPut(proj);
+    refreshBadge();
+  } catch (err) {
+    const host = $("#quickStatus");
+    host.replaceChildren();
+    host.appendChild(apiErrorBanner(err, { retry: () => handleQuickTranslate() }));
+  } finally {
+    setBusy(false);
+    $("#btnQuickTranslate").disabled = !READY_FORMATS.includes(quick.format);
+  }
+}
+
+async function handleQuickDownload() {
+  const fmt = quick.format;
+  const label = FORMAT_LABEL[fmt] || fmt;
+  const base = slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
+  if (fmt === "docx") {
+    const bytes =
+      quick.outBytes ||
+      buildDocx(
+        [
+          { type: "title", text: "ترجمة", dir: "rtl" },
+          { type: "small", text: "استوديو الترجمة الاحترافي — Made By BLack", dir: "rtl" },
+          ...String(quick.result)
+            .split(/\n{2,}/)
+            .filter((p) => p.trim())
+            .map((p) => ({ type: "p", text: p.trim(), dir: "auto" })),
+        ],
+        { title: "ترجمة" }
+      );
+    downloadBytes(bytes, base + ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  } else if (fmt === "html") {
+    const html = /<html[\s>]/i.test(quick.result)
+      ? quick.result
+      : `<!DOCTYPE html>\n<html lang="${$("#quickLang").value.slice(0, 2)}" dir="auto"><head><meta charset="utf-8"><title>${escapeHtml(base)}</title></head><body><pre style="white-space:pre-wrap;font-family:Cairo,Arial,sans-serif">${escapeHtml(quick.result)}</pre></body></html>`;
+    downloadBytes(new TextEncoder().encode(html), base + ".html", "text/html;charset=utf-8");
+  } else {
+    downloadBytes(new TextEncoder().encode(quick.result), base + "." + FORMAT_EXT[fmt], "text/plain;charset=utf-8");
+  }
+  toast("تم تنزيل " + label + ".", "ok");
+}
+
+async function handleQuickFile(file) {
+  if (!file) return;
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  const expected = FORMAT_EXT[quick.format];
+  if (ext !== expected && !(expected === "html" && ext === "htm")) {
+    quickNote("error", `الملف اللي اخترته ${ext.toUpperCase()}، والصيغة المختارة ${(FORMAT_LABEL[quick.format] || "").toUpperCase()}. اختار نفس الصيغة.`);
+    return;
+  }
+  quick.fileName = file.name;
+  quick.fileBytes = new Uint8Array(await file.arrayBuffer());
+  $("#quickFileName").textContent = file.name;
+  if (quick.format === "txt" || quick.format === "md") {
+    const text = new TextDecoder().decode(quick.fileBytes);
+    if (text.length < 200000) $("#quickText").value = text;
+  }
+  quickNote("ok", "الملف اتقرأ. اضغط ترجم.");
+}
+
+function printTranslation() {
+  const area = $("#printArea");
+  const lang = $("#quickLang") ? $("#quickLang").value : "ar";
+  const rtl = lang === "ar";
+  area.className = rtl ? "p-rtl" : "p-ltr";
+  const meta = RLM + `ترجمة إلى ${languageName(lang)} — استوديو الترجمة الاحترافي (Made By BLack)`;
+  area.innerHTML =
+    `<div class="p-title">${escapeHtml(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة")}</div>` +
+    `<div class="p-meta">${escapeHtml(meta)}</div>` +
+    String(quick.result)
+      .split(/\n{2,}/)
+      .filter((p) => p.trim())
+      .map((p) => `<p>${escapeHtml(p)}</p>`)
+      .join("");
+  window.print();
+}
+
+function wireQuick() {
+  $("#quickFormat").addEventListener("change", updateQuickFormat);
+  $("#btnQuickTranslate").addEventListener("click", handleQuickTranslate);
+  $("#btnQuickDownload").addEventListener("click", handleQuickDownload);
+  $("#btnQuickCopy").addEventListener("click", async () => {
+    const ok = await copyText(quick.result);
+    toast(ok ? "تم النسخ." : "المتصفح رفض النسخ.", ok ? "ok" : "error");
+  });
+  $("#btnPickFile").addEventListener("click", () => $("#quickFile").click());
+  $("#quickFile").addEventListener("change", (e) => handleQuickFile(e.target.files && e.target.files[0]));
+  const advBtn = $("#btnOpenAdvanced");
+  const setBtn = $("#btnOpenSettings");
+  if (advBtn) advBtn.addEventListener("click", () => setView("new"));
+  if (setBtn) setBtn.addEventListener("click", () => setView("settings"));
+  updateQuickFormat();
+}
+
+wireQuick();
+setView("simple");
+
+/* ------------------------------------------------------------
+   22) دمج كل الشاشات في صفحة واحدة
+   ------------------------------------------------------------ */
+
+(function mergeIntoSingleScreen() {
+  const host = $("#advancedBody");
+  if (!host) return;
+  for (const id of ["view-new", "view-work", "view-review", "view-projects", "view-settings"]) {
+    const sec = document.getElementById(id);
+    if (sec) host.appendChild(sec);
+  }
+
+  const details = document.querySelector(".advanced-box");
+  const baseSetView = setView;
+
+  setView = function (name) {
+    if (name === "simple") {
+      if (details) details.open = false;
+      $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-simple"));
+      state.view = "simple";
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (details) details.open = true;
+    baseSetView(name);
+    const simple = document.getElementById("view-simple");
+    if (simple) simple.classList.add("active");
+    const target = document.getElementById("view-" + name);
+    if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+
+  const footProjects = $("#btnFootProjects");
+  const footSettings = $("#btnFootSettings");
+  if (footProjects) footProjects.addEventListener("click", () => setView("projects"));
+  if (footSettings) footSettings.addEventListener("click", () => setView("settings"));
+  setView("simple");
+})();
