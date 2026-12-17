@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>استوديو الترجمة الاحترافي — Made By BLack</title>
+<meta name="description" content="استوديو ترجمة وتحرير وتدقيق يعمل بالكامل في المتصفح: تحليل النص، ثلاث صيغ ترجمة، مراجعة مستقلة، وتصدير TXT و DOCX.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230A0A0C'/%3E%3Ctext x='32' y='44' font-family='Arial,sans-serif' font-size='34' font-weight='bold' fill='%23C8A13A' text-anchor='middle'%3EB%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">تخطَّ إلى المحتوى</a>
+
+<header class="topbar">
+  <div class="watermark" aria-label="Made By BLack">Made By <span>BLack</span></div>
+  <nav class="tabs" aria-label="التنقل الرئيسي">
+    <button class="tab" data-nav="new" type="button">مشروع جديد</button>
+    <button class="tab" data-nav="projects" type="button">مشاريعي <span class="badge" id="projCountBadge" hidden>0</span></button>
+    <button class="tab" data-nav="settings" type="button">الإعدادات</button>
+  </nav>
+</header>
+
+<main id="main">
+
+  <!-- ============ NEW PROJECT ============ -->
+  <section class="view" id="view-new" aria-labelledby="h-new">
+    <div class="view-head">
+      <h1 id="h-new">مشروع ترجمة جديد</h1>
+      <p class="sub">الصق النص، اضبط الإعدادات، وبعدين حلّل النص قبل الترجمة. كل حاجة بتشتغل جوه المتصفح، ومفتاح الـAPI بيتحفظ على جهازك بس.</p>
+    </div>
+
+    <div class="grid-new">
+      <div class="card">
+        <div class="card-head">
+          <h2>النص المصدر</h2>
+          <span class="muted small" id="srcCount">0 كلمة · 0 حرف</span>
+        </div>
+        <textarea id="srcText" class="text-input" dir="auto" spellcheck="false"
+          placeholder="الصق النص هنا… مثال: عقد إيجار، مقال، أو صفحة من مستند."></textarea>
+        <div class="row between mt8">
+          <span class="muted small" id="srcHint">الحد العملي في المرحلة الأولى: نص واحد طويل نسبيًا. تقسيم المستندات الضخمة مش متاح بعد.</span>
+          <button class="ghost small" id="btnClearSrc" type="button">مسح</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>إعدادات المشروع</h2></div>
+        <div class="fields">
+          <div class="field">
+            <label for="srcLang">لغة المصدر</label>
+            <select id="srcLang">
+              <option value="auto" selected>كشف تلقائي</option>
+              <option value="ar">العربية</option>
+              <option value="en">الإنجليزية</option>
+              <option value="de">الألمانية</option>
+              <option value="fr">الفرنسية</option>
+              <option value="es">الإسبانية</option>
+              <option value="it">الإيطالية</option>
+              <option value="tr">التركية</option>
+              <option value="ru">الروسية</option>
+              <option value="other">لغة أخرى (اكتبها في الملاحظات)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="tgtLang">اللغة الهدف</label>
+            <select id="tgtLang">
+              <option value="ar" selected>العربية</option>
+              <option value="en-US">الإنجليزية الأمريكية</option>
+              <option value="en-GB">الإنجليزية البريطانية</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="domain">التخصص</label>
+            <select id="domain">
+              <option value="general" selected>عام</option>
+              <option value="legal">قانوني</option>
+              <option value="medical">طبي</option>
+              <option value="technical">تقني</option>
+              <option value="academic">أكاديمي</option>
+              <option value="literary">أدبي</option>
+              <option value="marketing">تسويقي</option>
+              <option value="financial">مالي</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="audience">الجمهور</label>
+            <input id="audience" type="text" placeholder="مثال: عملاء شركة، طلاب جامعيين، قرّاء عامّون">
+          </div>
+
+          <div class="field">
+            <label for="tone">النبرة</label>
+            <select id="tone">
+              <option value="neutral" selected>محايدة</option>
+              <option value="formal">رسمية</option>
+              <option value="friendly">ودّية</option>
+              <option value="persuasive">إقناعية</option>
+              <option value="technical">تقنية</option>
+              <option value="literary">أدبية</option>
+              <option value="authoritative">حازمة</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="formality">مستوى الرسمية</label>
+            <select id="formality">
+              <option value="high">عالي</option>
+              <option value="medium" selected>متوسط</option>
+              <option value="low">منخفض</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="styleMode">نمط الترجمة</label>
+            <select id="styleMode">
+              <option value="balanced" selected>متوازن: أمانة + سلاسة</option>
+              <option value="literal">قريب من الأصل: أمانة عالية</option>
+              <option value="localized">محلّي: طبيعي في اللغة الهدف</option>
+              <option value="creative">تحريري: إعادة صياغة أسلوبية</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="actions mt16">
+          <button class="primary" id="btnAnalyze" type="button">تحليل النص</button>
+          <button class="ghost" id="btnGoSettings" type="button">إعداد المفتاح</button>
+        </div>
+        <p class="muted small mt8" id="keyState">جارٍ التحقق من إعدادات المفتاح…</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ WORK ============ -->
+  <section class="view" id="view-work" aria-labelledby="h-work">
+    <div class="work-head">
+      <button class="ghost small" id="btnBack" type="button">→ مشاريعي</button>
+      <input class="title-input" id="projTitle" type="text" dir="auto" aria-label="اسم المشروع" placeholder="اسم المشروع">
+      <span class="chip" id="projStatus">مسودة</span>
+      <div class="spacer"></div>
+      <button class="ghost small" id="btnTranslate" type="button">ترجمة</button>
+      <button class="ghost small" id="btnReview" type="button">مراجعة مستقلة</button>
+      <button class="ghost small" id="btnExport" type="button">تصدير</button>
+    </div>
+
+    <div class="mobile-pane-switch" id="paneSwitch" aria-label="التنقل بين المساحات">
+      <button class="tab active" data-pane="pane-src" type="button">الأصل</button>
+      <button class="tab" data-pane="pane-tr" type="button">الترجمة</button>
+      <button class="tab" data-pane="pane-notes" type="button">الملاحظات</button>
+    </div>
+
+    <div class="panes" id="panes">
+      <article class="pane" id="pane-src">
+        <header class="pane-head">
+          <h2>الأصل</h2>
+          <span class="muted small" id="workSrcCount">—</span>
+        </header>
+        <div class="pane-body">
+          <div class="doc-text" id="workSrcText" dir="auto"></div>
+        </div>
+      </article>
+
+      <article class="pane" id="pane-tr">
+        <header class="pane-head">
+          <h2>الترجمة</h2>
+          <div class="seg" id="variantSeg" role="group" aria-label="صيغة الترجمة">
+            <button class="seg-btn" data-variant="faithful" type="button">أمينة</button>
+            <button class="seg-btn active" data-variant="natural" type="button">طبيعية</button>
+            <button class="seg-btn" data-variant="editorial" type="button">تحريرية</button>
+          </div>
+        </header>
+        <div class="pane-body">
+          <div class="pane-tools">
+            <label class="check"><input type="checkbox" id="chkDiff"> إظهار الفروق النصية عن الصيغة الأمينة</label>
+            <span class="muted small" id="trCount">—</span>
+          </div>
+          <div class="doc-text" id="workTrText" dir="auto"></div>
+        </div>
+      </article>
+
+      <article class="pane" id="pane-notes">
+        <header class="pane-head">
+          <h2>الملاحظات والمراجعة</h2>
+          <button class="ghost small" id="btnOpenReview" type="button" hidden>فتح تقرير الجودة</button>
+        </header>
+        <div class="pane-body">
+          <div class="analysis-block" id="analysisBlock"></div>
+          <div id="notesBody" class="notes"></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============ REVIEW REPORT ============ -->
+  <section class="view" id="view-review" aria-labelledby="h-review">
+    <div class="view-head">
+      <button class="ghost small" id="btnBackToWork" type="button">→ رجوع للمشروع</button>
+      <h1 id="h-review">تقرير الجودة</h1>
+      <p class="sub" id="reviewMeta">—</p>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>ملخص المراجعة</h2>
+        <div class="actions">
+          <button class="ghost small" id="btnExportReviewTxt" type="button">تنزيل التقرير TXT</button>
+          <button class="ghost small" id="btnExportReviewDocx" type="button">تنزيل التقرير DOCX</button>
+        </div>
+      </div>
+      <p id="reviewSummary" class="doc-text-sm"></p>
+      <div class="counts" id="reviewCounts"></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>الأخطاء المرصودة</h2>
+        <div class="filters" id="reviewFilters" role="group" aria-label="تصفية حسب التصنيف"></div>
+      </div>
+      <div id="reviewList" class="review-list"></div>
+    </div>
+  </section>
+
+  <!-- ============ PROJECTS ============ -->
+  <section class="view" id="view-projects" aria-labelledby="h-projects">
+    <div class="view-head">
+      <h1 id="h-projects">مشاريعي</h1>
+      <p class="sub">المشاريع محفوظة في IndexedDB على هذا الجهاز. تقدر ترجع لأي مشروع وتكمل من نفس المكان.</p>
+    </div>
+    <div id="projectsList" class="projects"></div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="view" id="view-settings" aria-labelledby="h-settings">
+    <div class="view-head">
+      <h1 id="h-settings">الإعدادات</h1>
+      <p class="sub">المفتاح بيتحفظ في localStorage على جهازك، وبيتبعت لمزوّد الـAPI اللي تختاره بس.</p>
+    </div>
+
+    <div class="grid-new">
+      <div class="card">
+        <div class="card-head"><h2>المزوّد والمفتاح</h2></div>
+        <div class="fields">
+          <div class="field">
+            <label for="preset">المزوّد</label>
+            <select id="preset">
+              <option value="groq" selected>Groq (متوافق OpenAI)</option>
+              <option value="openai">OpenAI</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="custom">مزوّد مخصص</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="baseUrl">عنوان الـAPI (Base URL)</label>
+            <input id="baseUrl" type="url" dir="ltr" spellcheck="false" placeholder="https://api.groq.com/openai/v1">
+            <span class="muted small">المسار النهائي: <code id="endpointPreview" dir="ltr">—</code></span>
+          </div>
+          <div class="field">
+            <label for="apiKey">المفتاح (API Key)</label>
+            <div class="input-row">
+              <input id="apiKey" type="password" dir="ltr" autocomplete="off" spellcheck="false" placeholder="gsk_…">
+              <button class="ghost small" id="btnToggleKey" type="button">إظهار</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="model">الموديل</label>
+            <div class="input-row">
+              <input id="model" type="text" dir="ltr" list="modelList" spellcheck="false" placeholder="اسم الموديل كما يظهر عند المزوّد">
+              <datalist id="modelList"></datalist>
+              <button class="ghost small" id="btnFetchModels" type="button">جلب الموديلات</button>
+            </div>
+            <span class="muted small" id="modelsHint">اضغط «جلب الموديلات» بعد ما تدخل المفتاح، والقائمة هتتعبّى من الـAPI نفسه.</span>
+          </div>
+        </div>
+        <div class="actions mt16">
+          <button class="primary" id="btnTest" type="button">اختبار الاتصال</button>
+          <button class="ghost" id="btnSaveSettings" type="button">حفظ</button>
+          <button class="danger-ghost" id="btnDeleteKey" type="button">حذف المفتاح</button>
+        </div>
+        <div class="test-result" id="testResult" hidden></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>معلومات وحدود</h2></div>
+        <ul class="facts">
+          <li>التطبيق ستاتيك بالكامل: مفيش سيرفر ولا باك إند، وكل الطلبات بتروح من متصفحك للمزوّد مباشرة.</li>
+          <li>المفتاح بيتحفظ في <code dir="ltr">localStorage</code> على نفس المتصفح. لو مسحت بيانات الموقع، المفتاح بيتمسح.</li>
+          <li>موديل الترجمة هو اللي بيحكم على الجودة. التطبيق مش بيدّي نسبة جودة ولا بيضمن خلو النص من الأخطاء.</li>
+          <li>المرحلة 2 (رفع DOCX و PDF و OCR وتقسيم المستندات الطويلة) والمرحلة 3 (ذاكرة ترجمة وقاعدة مصطلحات) مش متاحة بعد.</li>
+        </ul>
+        <div class="card-head mt16"><h2>مراجع خارجية</h2></div>
+        <ul class="facts">
+          <li><a href="https://console.groq.com/docs/openai" target="_blank" rel="noopener">توثيق Groq المتوافق مع OpenAI</a></li>
+          <li><a href="https://platform.openai.com/docs/api-reference/chat" target="_blank" rel="noopener">مرجع Chat Completions من OpenAI</a></li>
+          <li><a href="https://www.unicode.org/reports/tr9/" target="_blank" rel="noopener">خوارزمية الاتجاه الثنائي (Unicode UAX #9)</a> — مرجع لفهم اتجاه النص المختلط.</li>
+        </ul>
+        <p class="muted small">مفيش قاموس مدمج في التطبيق. أي قاعدة مصطلحات بتيجي من تحليل الموديل لنصك، ومفيش مصدر خارجي بيتم الاستشهاد بيه من غير رابط.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span>استوديو الترجمة الاحترافي — يعمل بالكامل في المتصفح.</span>
+  <span class="watermark small">Made By <span>BLack</span></span>
+</footer>
+
+<!-- export dialog -->
+<div class="modal" id="exportModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <div class="card-head">
+      <h2 id="exportTitle">تصدير</h2>
+      <button class="ghost small" id="btnCloseExport" type="button">إغلاق</button>
+    </div>
+    <div class="export-grid">
+      <button class="export-btn" id="btnCopyTr" type="button"><b>نسخ الترجمة</b><span>الصيغة المعروضة حاليًا إلى الحافظة</span></button>
+      <button class="export-btn" id="btnDlTxt" type="button"><b>تنزيل TXT</b><span>الأصل + الصيغ الثلاث + التحليل</span></button>
+      <button class="export-btn" id="btnDlDocx" type="button"><b>تنزيل DOCX</b><span>مستند Word منسّق بالعربية والإنجليزية</span></button>
+      <button class="export-btn" id="btnDlReviewTxt2" type="button"><b>تقرير المراجعة TXT</b><span>قائمة الأخطاء المصنفة</span></button>
+      <button class="export-btn" id="btnDlReviewDocx2" type="button"><b>تقرير المراجعة DOCX</b><span>تقرير Word جاهز للمشاركة</span></button>
+    </div>
+    <p class="muted small mt8" id="exportHint"></p>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
