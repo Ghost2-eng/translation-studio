@@ -282,12 +282,13 @@ async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, 
   return data;
 }
 
-async function chatComplete({ messages, json = true, temperature = 0.2 }) {
+async function chatComplete({ messages, json = true, temperature = 0.2, maxTokens = 0 }) {
   const s = state.settings;
   const problem = settingsProblem();
   if (problem) throw new ApiError(problem, { kind: "config" });
 
   const payload = { model: s.model, messages, temperature };
+  if (maxTokens > 0) payload.max_tokens = maxTokens;
   if (json) payload.response_format = { type: "json_object" };
 
   const call = () =>
@@ -322,6 +323,69 @@ async function chatComplete({ messages, json = true, temperature = 0.2 }) {
     });
   }
   return { content: String(content), usage: (data && data.usage) || null };
+}
+
+/* استخراج أول كائن JSON من رد ممكن يكون فيه كلام أو أسوار كود أو زيادة */
+function extractJsonBlock(text) {
+  const raw = String(text == null ? "" : text).trim();
+  if (!raw) return null;
+  const tryParse = (str) => {
+    try {
+      return JSON.parse(str);
+    } catch (_) {
+      return undefined;
+    }
+  };
+  let v = tryParse(raw);
+  if (v !== undefined) return v;
+  const fenced = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  if (fenced !== raw) {
+    v = tryParse(fenced);
+    if (v !== undefined) return v;
+  }
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    const slice = raw.slice(start, end + 1);
+    v = tryParse(slice);
+    if (v !== undefined) return v;
+    v = tryParse(slice.replace(/,\s*([}\]])/g, "$1"));
+    if (v !== undefined) return v;
+  }
+  return null;
+}
+
+function parseModelJson(text) {
+  try {
+    const v = parseJsonLoose(text);
+    if (v && typeof v === "object") return v;
+  } catch (_) {}
+  return extractJsonBlock(text);
+}
+
+/* يطلب JSON، ولو الرد مش سليم بيستخرج البلوك، ولو فشل بيعيد المحاولة بصمت */
+async function chatJson({ messages, temperature = 0.2, retries = 2, maxTokens = 0 }) {
+  let msgs = messages;
+  let last = "";
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const { content } = await chatComplete({ messages: msgs, json: true, temperature, maxTokens });
+    last = content;
+    const parsed = parseModelJson(content);
+    if (parsed && typeof parsed === "object") return { parsed, raw: content };
+    msgs = messages.concat([
+      { role: "assistant", content: String(content).slice(0, 800) },
+      {
+        role: "user",
+        content: "الرد السابق مش JSON صحيح. أعد الإجابة بكائن JSON واحد صحيح فقط، بدون أي كلام قبله أو بعده وبدون أسوار كود.",
+      },
+    ]);
+  }
+  return { parsed: null, raw: last };
+}
+
+async function chatText({ messages, temperature = 0.3, maxTokens = 0 }) {
+  const { content } = await chatComplete({ messages, json: false, temperature, maxTokens });
+  return String(content || "").trim();
 }
 
 /* ------------------------------------------------------------
@@ -370,7 +434,8 @@ ${commonSettingsBlock(project)}
 
 المطلوب:
 - ${"`content_type`"} و${"`subdomain`"} و${"`audience`"} و${"`purpose`"} و${"`tone`"} بالعربية.
-- ${"`key_terms`"}: من 3 إلى 12 مصطلحًا مهمًا، المصطلح بلغة المصدر مع ملاحظة قصيرة.
+- ${"`key_terms`"}: من 3 إلى 6 مصطلحات مهمة فقط، المصطلح بلغة المصدر مع ملاحظة قصيرة.
+- خلّي كل قيمة قصيرة جدًا (أقل من 12 كلمة).
 - ${"`ambiguities`"}: الجمل الغامضة فعلًا فقط. لو مفيش، اكتب مصفوفة فاضية.
 - متضيفش مصطلحات مش موجودة في النص.
 
@@ -487,6 +552,19 @@ ${translated}
 /* ------------------------------------------------------------
    6) تطبيع ردود الموديل
    ------------------------------------------------------------ */
+
+function fallbackAnalysis(project) {
+  return {
+    contentType: "نص عام",
+    subdomain: domainLabel(project.domain) || "",
+    audience: project.audience || "الجمهور الطبيعي للنص",
+    purpose: "ترجمة النص إلى اللغة الهدف",
+    tone: toneLabel(project.tone) || "محايد",
+    keyTerms: [],
+    ambiguities: [],
+    degraded: true,
+  };
+}
 
 function normalizeAnalysis(raw) {
   const a = raw && typeof raw === "object" ? raw : {};
@@ -1361,17 +1439,11 @@ async function startAnalysis(form, host, force) {
   host.appendChild(loadingRow("بيتم تحليل النص…"));
   setBusy(true);
   try {
-    const { content } = await chatComplete({ messages: analysisMessages(project), json: true, temperature: 0.1 });
-    let parsed;
-    try {
-      parsed = parseJsonLoose(content);
-    } catch (e) {
-      throw shapeError(content);
-    }
-    const analysis = normalizeAnalysis(parsed);
+    const { parsed } = await chatJson({ messages: analysisMessages(project), temperature: 0.1, retries: 2, maxTokens: 900 });
+    let analysis = parsed ? normalizeAnalysis(parsed) : null;
     const hasSomething =
-      analysis.contentType || analysis.subdomain || analysis.purpose || analysis.keyTerms.length > 0;
-    if (!hasSomething) throw shapeError(content);
+      analysis && (analysis.contentType || analysis.subdomain || analysis.purpose || analysis.keyTerms.length > 0);
+    if (!hasSomething) analysis = fallbackAnalysis(project);
     project.analysis = analysis;
     project.model = state.settings.model;
     setStatus(project, "analyzed");
@@ -1409,15 +1481,19 @@ async function handleTranslate() {
   host.appendChild(loadingRow("بيتم إنتاج ثلاث صيغ ترجمة…"));
   setBusy(true);
   try {
-    const { content } = await chatComplete({ messages: translationMessages(p), json: true, temperature: 0.35 });
-    let parsed;
-    try {
-      parsed = parseJsonLoose(content);
-    } catch (e) {
-      throw shapeError(content);
+    const { parsed, raw } = await chatJson({ messages: translationMessages(p), temperature: 0.35, retries: 2 });
+    let tr = parsed ? normalizeTranslation(parsed) : { faithful: "", natural: "", editorial: "", differences: [] };
+    if (!tr.faithful && !tr.natural && !tr.editorial) {
+      const plain = await chatText({
+        messages: translationMessages(p).concat([
+          { role: "assistant", content: String(raw).slice(0, 600) },
+          { role: "user", content: "انسَ صيغة JSON. اكتب الترجمة الطبيعية الكاملة كنص عادي فقط، بدون أي شرح." },
+        ]),
+        temperature: 0.35,
+      });
+      if (!plain) throw shapeError(raw);
+      tr = { faithful: "", natural: plain, editorial: "", differences: [] };
     }
-    const tr = normalizeTranslation(parsed);
-    if (!tr.faithful && !tr.natural && !tr.editorial) throw shapeError(content);
     p.translation = tr;
     p.model = state.settings.model;
     p.review = null;
@@ -1463,15 +1539,9 @@ async function handleReview() {
   host.appendChild(loadingRow("بيتم إرسال طلب مراجعة مستقل…"));
   setBusy(true);
   try {
-    const { content } = await chatComplete({ messages: reviewMessages(p, variant), json: true, temperature: 0.1 });
-    let parsed;
-    try {
-      parsed = parseJsonLoose(content);
-    } catch (e) {
-      throw shapeError(content);
-    }
+    const { parsed, raw } = await chatJson({ messages: reviewMessages(p, variant), temperature: 0.1, retries: 2 });
     if (!parsed || typeof parsed !== "object" || (!("errors" in parsed) && !("summary" in parsed))) {
-      throw shapeError(content);
+      throw shapeError(raw);
     }
     const review = normalizeReview(parsed);
     p.review = review;
@@ -1979,7 +2049,7 @@ ${JSON.stringify(chunk)}`;
       json: true,
       temperature: 0.2,
     });
-    const parsed = parseJsonLoose(content);
+    const parsed = parseModelJson(content);
     const arr = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
     if (!arr || arr.length !== chunk.length) {
       throw new ApiError(`الموديل رجّع عدد نصوص مختلف (${arr ? arr.length : 0} بدل ${chunk.length}). جرّب تاني.`, {
@@ -2053,7 +2123,8 @@ async function translateSrtString(text, targetLang) {
 }
 
 function updateQuickFormat() {
-  quick.format = $("#quickFormat").value;
+  const sel = $("#quickFormat");
+  if (sel && sel.value) quick.format = sel.value;
   const label = FORMAT_LABEL[quick.format] || quick.format;
   $("#btnQuickDownload").textContent = "نزّل " + label;
   $("#quickFile").setAttribute("accept", "." + (FORMAT_EXT[quick.format] || "docx"));
@@ -2079,7 +2150,14 @@ async function handleQuickTranslate() {
   }
   setBusy(true);
   $("#btnQuickTranslate").disabled = true;
-  $("#quickResultWrap").hidden = true;
+  const wrap = $("#quickResultWrap");
+  const box = $("#quickResult");
+  wrap.hidden = false;
+  box.classList.add("is-loading");
+  box.textContent = "بيتم الترجمة…";
+  $("#quickMeta").textContent = "";
+  quickNote("", "");
+  wrap.scrollIntoView({ behavior: "smooth", block: "start" });
   try {
     if (quick.fileBytes) {
       quickLoading("بيتم ترجمة الملف…");
@@ -2115,20 +2193,32 @@ ${text}
 """`,
         },
       ];
-      const { content } = await chatComplete({ messages, json: true, temperature: 0.25 });
-      const parsed = parseJsonLoose(content);
-      const translation =
-        (parsed && (parsed.translation || parsed.text || parsed.output)) || (typeof parsed === "string" ? parsed : "");
-      if (!String(translation).trim()) throw shapeError(content);
+      const { parsed, raw } = await chatJson({ messages, temperature: 0.25, retries: 2 });
+      let translation =
+        (parsed && (parsed.translation || parsed.text || parsed.output || parsed.result)) ||
+        (typeof parsed === "string" ? parsed : "");
+      translation = String(translation || "").trim().replace(/^["'«»]+|["'«»]+$/g, "");
+      if (!translation) {
+        const plain = await chatText({
+          messages: messages.concat([
+            { role: "assistant", content: String(raw).slice(0, 600) },
+            { role: "user", content: "انسَ صيغة JSON. اكتب الترجمة نفسها كنص عادي فقط، بدون أي شرح أو علامات." },
+          ]),
+          temperature: 0.25,
+        });
+        if (!plain) throw shapeError(raw);
+        translation = plain;
+      }
       quick.source = text;
       quick.result = String(translation).trim();
       quick.outBytes = null;
       quickNote("ok", "خلصت الترجمة.");
     }
-    $("#quickResult").textContent = quick.result;
+    box.classList.remove("is-loading");
+    box.textContent = quick.result;
     $("#quickMeta").textContent = RLM + `اللغة الهدف: ${languageName(targetLang)} · ${countWords(quick.source)} كلمة`;
-    $("#quickResultWrap").hidden = false;
-    $("#quickResultWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    wrap.hidden = false;
+    wrap.scrollIntoView({ behavior: "smooth", block: "start" });
 
     const proj = makeProject({
       sourceText: quick.source,
@@ -2146,6 +2236,8 @@ ${text}
     await dbPut(proj);
     refreshBadge();
   } catch (err) {
+    wrap.hidden = true;
+    box.classList.remove("is-loading");
     const host = $("#quickStatus");
     host.replaceChildren();
     host.appendChild(apiErrorBanner(err, { retry: () => handleQuickTranslate() }));
@@ -2198,10 +2290,17 @@ async function handleQuickFile(file) {
     return;
   }
   const ext = (file.name.split(".").pop() || "").toLowerCase();
-  const expected = FORMAT_EXT[quick.format];
-  if (ext !== expected && !(expected === "html" && ext === "htm")) {
-    quickNote("error", `الملف اللي اخترته ${ext.toUpperCase()}، والصيغة المختارة ${(FORMAT_LABEL[quick.format] || "").toUpperCase()}. اختار نفس الصيغة.`);
-    return;
+  const norm = ext === "htm" ? "html" : ext;
+  if (FORMAT_EXT[quick.format] !== norm) {
+    if (READY_FORMATS.includes(norm)) {
+      quick.format = norm;
+      const sel = $("#quickFormat");
+      if (sel) sel.value = norm;
+      updateQuickFormat();
+    } else {
+      quickNote("error", `صيغة ${ext.toUpperCase()} مش مدعومة للرفع. ارفع Word أو نص.`);
+      return;
+    }
   }
   quick.fileName = file.name;
   quick.fileBytes = new Uint8Array(await file.arrayBuffer());
@@ -2234,9 +2333,19 @@ function wireQuick() {
   $("#quickFormat").addEventListener("change", updateQuickFormat);
   $("#btnQuickTranslate").addEventListener("click", handleQuickTranslate);
   $("#btnQuickDownload").addEventListener("click", handleQuickDownload);
-  $("#btnQuickCopy").addEventListener("click", async () => {
+  $("#btnQuickCopy").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
     const ok = await copyText(quick.result);
-    toast(ok ? "تم النسخ." : "المتصفح رفض النسخ.", ok ? "ok" : "error");
+    if (ok) {
+      btn.textContent = "اتنسخ ✓";
+      btn.classList.add("copied");
+      setTimeout(() => {
+        btn.textContent = "انسخ";
+        btn.classList.remove("copied");
+      }, 1600);
+    } else {
+      toast("المتصفح رفض النسخ. حدّد النص وانسخه يدوي.", "error");
+    }
   });
   $("#btnPickFile").addEventListener("click", () => $("#quickFile").click());
   $("#quickFile").addEventListener("change", (e) => handleQuickFile(e.target.files && e.target.files[0]));
