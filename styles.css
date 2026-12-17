@@ -405,4 +405,3 @@ button:disabled:hover{border-color:var(--line);color:inherit}
   #printArea .p-ltr{direction:ltr;text-align:left}
   @page{margin:18mm 16mm}
 }
-
