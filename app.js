@@ -7,7 +7,7 @@ import {
   LANGS, DOMAINS, TONES, FORMALITY, STYLE_MODES, VARIANTS, CATEGORIES, SEVERITY,
   langLabel, domainLabel, toneLabel, formalityLabel, styleModeLabel, variantLabel,
   categoryLabel, severityLabel, countWords, escapeHtml, parseJsonLoose, diffHtml,
-  buildDocx, buildProjectTxt, buildReviewTxt, projectToDocxBlocks, reviewToDocxBlocks, zipStore,
+  buildDocx, buildProjectTxt, buildReviewTxt, projectToDocxBlocks, reviewToDocxBlocks,
   slugify, estimateTokens, projectMetaLines, analysisLines,
 } from "./lib.js";
 
@@ -19,9 +19,6 @@ const LS_SETTINGS = "translationStudio.settings.v1";
 const DB_NAME = "translationStudio";
 const DB_VERSION = 1;
 const STORE = "projects";
-
-const WORKER_BASE = "https://translation-studio-proxy.bookingzone11.workers.dev";
-const WORKER_DEFAULT_MODEL = "llama-3.3-70b-versatile";
 
 const PRESETS = {
   groq: { baseUrl: "https://api.groq.com/openai/v1" },
@@ -37,7 +34,7 @@ const STATUS = {
   reviewed: "مراجَع",
 };
 
-const DEFAULT_SETTINGS = { preset: "custom", baseUrl: WORKER_BASE + "/v1", apiKey: "", model: WORKER_DEFAULT_MODEL };
+const DEFAULT_SETTINGS = { preset: "groq", baseUrl: PRESETS.groq.baseUrl, apiKey: "", model: "" };
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -160,13 +157,13 @@ function saveSettings(next) {
 
 function settingsReady() {
   const s = state.settings;
-  return Boolean(s.baseUrl && s.model && (s.apiKey || usesReadyServer(s.baseUrl)));
+  return Boolean(s.apiKey && s.baseUrl && s.model);
 }
 
 function settingsProblem() {
   const s = state.settings;
   if (!s.baseUrl) return "عنوان الـAPI فاضي. افتح الإعدادات وحدّد عنوان المزوّد.";
-  if (!s.apiKey && !usesReadyServer(s.baseUrl)) return "مفيش مفتاح API محفوظ. افتح الإعدادات وأدخل المفتاح.";
+  if (!s.apiKey) return "مفيش مفتاح API محفوظ. افتح الإعدادات وأدخل المفتاح.";
   if (!s.model) return "مفيش موديل محدد. اضغط «جلب الموديلات» واختار موديل.";
   return "";
 }
@@ -220,14 +217,10 @@ function normalizeBase(url) {
   return String(url || "").trim().replace(/\/+$/, "");
 }
 
-function usesReadyServer(url) {
-  return normalizeBase(url).indexOf(WORKER_BASE) === 0;
-}
-
 async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, timeoutMs = 120000 } = {}) {
   const base = normalizeBase(baseUrl);
   if (!base) throw new ApiError("عنوان الـAPI فاضي. افتح الإعدادات وحدّد عنوان المزوّد.", { kind: "config" });
-  if (!apiKey && !usesReadyServer(base)) throw new ApiError("مفيش مفتاح محفوظ. افتح الإعدادات وأدخل المفتاح.", { kind: "config" });
+  if (!apiKey) throw new ApiError("مفيش مفتاح محفوظ. افتح الإعدادات وأدخل المفتاح.", { kind: "config" });
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -236,9 +229,7 @@ async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, 
     res = await fetch(base + path, {
       method,
       mode: "cors",
-      headers: apiKey
-        ? { "Content-Type": "application/json", Authorization: "Bearer " + apiKey }
-        : { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     });
@@ -282,13 +273,12 @@ async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, 
   return data;
 }
 
-async function chatComplete({ messages, json = true, temperature = 0.2, maxTokens = 0 }) {
+async function chatComplete({ messages, json = true, temperature = 0.2 }) {
   const s = state.settings;
   const problem = settingsProblem();
   if (problem) throw new ApiError(problem, { kind: "config" });
 
   const payload = { model: s.model, messages, temperature };
-  if (maxTokens > 0) payload.max_tokens = maxTokens;
   if (json) payload.response_format = { type: "json_object" };
 
   const call = () =>
@@ -323,69 +313,6 @@ async function chatComplete({ messages, json = true, temperature = 0.2, maxToken
     });
   }
   return { content: String(content), usage: (data && data.usage) || null };
-}
-
-/* استخراج أول كائن JSON من رد ممكن يكون فيه كلام أو أسوار كود أو زيادة */
-function extractJsonBlock(text) {
-  const raw = String(text == null ? "" : text).trim();
-  if (!raw) return null;
-  const tryParse = (str) => {
-    try {
-      return JSON.parse(str);
-    } catch (_) {
-      return undefined;
-    }
-  };
-  let v = tryParse(raw);
-  if (v !== undefined) return v;
-  const fenced = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  if (fenced !== raw) {
-    v = tryParse(fenced);
-    if (v !== undefined) return v;
-  }
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start !== -1 && end > start) {
-    const slice = raw.slice(start, end + 1);
-    v = tryParse(slice);
-    if (v !== undefined) return v;
-    v = tryParse(slice.replace(/,\s*([}\]])/g, "$1"));
-    if (v !== undefined) return v;
-  }
-  return null;
-}
-
-function parseModelJson(text) {
-  try {
-    const v = parseJsonLoose(text);
-    if (v && typeof v === "object") return v;
-  } catch (_) {}
-  return extractJsonBlock(text);
-}
-
-/* يطلب JSON، ولو الرد مش سليم بيستخرج البلوك، ولو فشل بيعيد المحاولة بصمت */
-async function chatJson({ messages, temperature = 0.2, retries = 2, maxTokens = 0 }) {
-  let msgs = messages;
-  let last = "";
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const { content } = await chatComplete({ messages: msgs, json: true, temperature, maxTokens });
-    last = content;
-    const parsed = parseModelJson(content);
-    if (parsed && typeof parsed === "object") return { parsed, raw: content };
-    msgs = messages.concat([
-      { role: "assistant", content: String(content).slice(0, 800) },
-      {
-        role: "user",
-        content: "الرد السابق مش JSON صحيح. أعد الإجابة بكائن JSON واحد صحيح فقط، بدون أي كلام قبله أو بعده وبدون أسوار كود.",
-      },
-    ]);
-  }
-  return { parsed: null, raw: last };
-}
-
-async function chatText({ messages, temperature = 0.3, maxTokens = 0 }) {
-  const { content } = await chatComplete({ messages, json: false, temperature, maxTokens });
-  return String(content || "").trim();
 }
 
 /* ------------------------------------------------------------
@@ -434,8 +361,7 @@ ${commonSettingsBlock(project)}
 
 المطلوب:
 - ${"`content_type`"} و${"`subdomain`"} و${"`audience`"} و${"`purpose`"} و${"`tone`"} بالعربية.
-- ${"`key_terms`"}: من 3 إلى 6 مصطلحات مهمة فقط، المصطلح بلغة المصدر مع ملاحظة قصيرة.
-- خلّي كل قيمة قصيرة جدًا (أقل من 12 كلمة).
+- ${"`key_terms`"}: من 3 إلى 12 مصطلحًا مهمًا، المصطلح بلغة المصدر مع ملاحظة قصيرة.
 - ${"`ambiguities`"}: الجمل الغامضة فعلًا فقط. لو مفيش، اكتب مصفوفة فاضية.
 - متضيفش مصطلحات مش موجودة في النص.
 
@@ -552,19 +478,6 @@ ${translated}
 /* ------------------------------------------------------------
    6) تطبيع ردود الموديل
    ------------------------------------------------------------ */
-
-function fallbackAnalysis(project) {
-  return {
-    contentType: "نص عام",
-    subdomain: domainLabel(project.domain) || "",
-    audience: project.audience || "الجمهور الطبيعي للنص",
-    purpose: "ترجمة النص إلى اللغة الهدف",
-    tone: toneLabel(project.tone) || "محايد",
-    keyTerms: [],
-    ambiguities: [],
-    degraded: true,
-  };
-}
 
 function normalizeAnalysis(raw) {
   const a = raw && typeof raw === "object" ? raw : {};
@@ -1439,11 +1352,17 @@ async function startAnalysis(form, host, force) {
   host.appendChild(loadingRow("بيتم تحليل النص…"));
   setBusy(true);
   try {
-    const { parsed } = await chatJson({ messages: analysisMessages(project), temperature: 0.1, retries: 2, maxTokens: 900 });
-    let analysis = parsed ? normalizeAnalysis(parsed) : null;
+    const { content } = await chatComplete({ messages: analysisMessages(project), json: true, temperature: 0.1 });
+    let parsed;
+    try {
+      parsed = parseJsonLoose(content);
+    } catch (e) {
+      throw shapeError(content);
+    }
+    const analysis = normalizeAnalysis(parsed);
     const hasSomething =
-      analysis && (analysis.contentType || analysis.subdomain || analysis.purpose || analysis.keyTerms.length > 0);
-    if (!hasSomething) analysis = fallbackAnalysis(project);
+      analysis.contentType || analysis.subdomain || analysis.purpose || analysis.keyTerms.length > 0;
+    if (!hasSomething) throw shapeError(content);
     project.analysis = analysis;
     project.model = state.settings.model;
     setStatus(project, "analyzed");
@@ -1481,19 +1400,15 @@ async function handleTranslate() {
   host.appendChild(loadingRow("بيتم إنتاج ثلاث صيغ ترجمة…"));
   setBusy(true);
   try {
-    const { parsed, raw } = await chatJson({ messages: translationMessages(p), temperature: 0.35, retries: 2 });
-    let tr = parsed ? normalizeTranslation(parsed) : { faithful: "", natural: "", editorial: "", differences: [] };
-    if (!tr.faithful && !tr.natural && !tr.editorial) {
-      const plain = await chatText({
-        messages: translationMessages(p).concat([
-          { role: "assistant", content: String(raw).slice(0, 600) },
-          { role: "user", content: "انسَ صيغة JSON. اكتب الترجمة الطبيعية الكاملة كنص عادي فقط، بدون أي شرح." },
-        ]),
-        temperature: 0.35,
-      });
-      if (!plain) throw shapeError(raw);
-      tr = { faithful: "", natural: plain, editorial: "", differences: [] };
+    const { content } = await chatComplete({ messages: translationMessages(p), json: true, temperature: 0.35 });
+    let parsed;
+    try {
+      parsed = parseJsonLoose(content);
+    } catch (e) {
+      throw shapeError(content);
     }
+    const tr = normalizeTranslation(parsed);
+    if (!tr.faithful && !tr.natural && !tr.editorial) throw shapeError(content);
     p.translation = tr;
     p.model = state.settings.model;
     p.review = null;
@@ -1539,9 +1454,15 @@ async function handleReview() {
   host.appendChild(loadingRow("بيتم إرسال طلب مراجعة مستقل…"));
   setBusy(true);
   try {
-    const { parsed, raw } = await chatJson({ messages: reviewMessages(p, variant), temperature: 0.1, retries: 2 });
+    const { content } = await chatComplete({ messages: reviewMessages(p, variant), json: true, temperature: 0.1 });
+    let parsed;
+    try {
+      parsed = parseJsonLoose(content);
+    } catch (e) {
+      throw shapeError(content);
+    }
     if (!parsed || typeof parsed !== "object" || (!("errors" in parsed) && !("summary" in parsed))) {
-      throw shapeError(raw);
+      throw shapeError(content);
     }
     const review = normalizeReview(parsed);
     p.review = review;
@@ -1730,7 +1651,7 @@ async function fetchModels() {
     host.appendChild(banner("error", "حدّد عنوان الـAPI الأول."));
     return;
   }
-  if (!form.apiKey && !usesReadyServer(form.baseUrl)) {
+  if (!form.apiKey) {
     host.appendChild(banner("error", "أدخل المفتاح الأول."));
     return;
   }
@@ -1765,7 +1686,7 @@ async function runConnectionTest() {
     host.appendChild(banner("error", "حدّد عنوان الـAPI الأول."));
     return;
   }
-  if (!form.apiKey && !usesReadyServer(form.baseUrl)) {
+  if (!form.apiKey) {
     host.appendChild(banner("error", "أدخل المفتاح الأول."));
     return;
   }
@@ -1789,7 +1710,7 @@ async function runConnectionTest() {
         body: {
           model: form.model,
           messages: [{ role: "user", content: "اكتب كلمة واحدة فقط: تم" }],
-          max_tokens: 96,
+          max_tokens: 16,
           temperature: 0,
         },
         apiKey: form.apiKey,
@@ -1800,19 +1721,10 @@ async function runConnectionTest() {
         (res && res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || "";
       const loadingEl = host.querySelector(".loading");
       if (loadingEl) loadingEl.remove();
-      const replyText = String(reply || "").trim();
       host.appendChild(
-        banner(
-          replyText ? "ok" : "info",
-          replyText
-            ? `الموديل «${form.model}» رد على طلب تجربة.`
-            : `الموديل «${form.model}» رد على الطلب لكن من غير نص.`,
-          {
-            detail: replyText
-              ? "رد الموديل: " + replyText
-              : "ده بيحصل مع موديلات التفكير لما تكون التوكينات قليلة، أو مع موديل مش متخصص في المحادثة. جرّب موديل تاني زي openai/gpt-oss-120b، أو جرّب الترجمة نفسها — الترجمة مش محدودة بتوكينات التجربة.",
-          }
-        )
+        banner("ok", `الموديل «${form.model}» رد على طلب تجربة.`, {
+          detail: reply ? "رد الموديل: " + String(reply).trim() : "الرد وصل من غير نص.",
+        })
       );
     } else {
       host.appendChild(
@@ -2049,7 +1961,7 @@ ${JSON.stringify(chunk)}`;
       json: true,
       temperature: 0.2,
     });
-    const parsed = parseModelJson(content);
+    const parsed = parseJsonLoose(content);
     const arr = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
     if (!arr || arr.length !== chunk.length) {
       throw new ApiError(`الموديل رجّع عدد نصوص مختلف (${arr ? arr.length : 0} بدل ${chunk.length}). جرّب تاني.`, {
@@ -2123,8 +2035,7 @@ async function translateSrtString(text, targetLang) {
 }
 
 function updateQuickFormat() {
-  const sel = $("#quickFormat");
-  if (sel && sel.value) quick.format = sel.value;
+  quick.format = $("#quickFormat").value;
   const label = FORMAT_LABEL[quick.format] || quick.format;
   $("#btnQuickDownload").textContent = "نزّل " + label;
   $("#quickFile").setAttribute("accept", "." + (FORMAT_EXT[quick.format] || "docx"));
@@ -2150,14 +2061,7 @@ async function handleQuickTranslate() {
   }
   setBusy(true);
   $("#btnQuickTranslate").disabled = true;
-  const wrap = $("#quickResultWrap");
-  const box = $("#quickResult");
-  wrap.hidden = false;
-  box.classList.add("is-loading");
-  box.textContent = "بيتم الترجمة…";
-  $("#quickMeta").textContent = "";
-  quickNote("", "");
-  wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#quickResultWrap").hidden = true;
   try {
     if (quick.fileBytes) {
       quickLoading("بيتم ترجمة الملف…");
@@ -2193,32 +2097,20 @@ ${text}
 """`,
         },
       ];
-      const { parsed, raw } = await chatJson({ messages, temperature: 0.25, retries: 2 });
-      let translation =
-        (parsed && (parsed.translation || parsed.text || parsed.output || parsed.result)) ||
-        (typeof parsed === "string" ? parsed : "");
-      translation = String(translation || "").trim().replace(/^["'«»]+|["'«»]+$/g, "");
-      if (!translation) {
-        const plain = await chatText({
-          messages: messages.concat([
-            { role: "assistant", content: String(raw).slice(0, 600) },
-            { role: "user", content: "انسَ صيغة JSON. اكتب الترجمة نفسها كنص عادي فقط، بدون أي شرح أو علامات." },
-          ]),
-          temperature: 0.25,
-        });
-        if (!plain) throw shapeError(raw);
-        translation = plain;
-      }
+      const { content } = await chatComplete({ messages, json: true, temperature: 0.25 });
+      const parsed = parseJsonLoose(content);
+      const translation =
+        (parsed && (parsed.translation || parsed.text || parsed.output)) || (typeof parsed === "string" ? parsed : "");
+      if (!String(translation).trim()) throw shapeError(content);
       quick.source = text;
       quick.result = String(translation).trim();
       quick.outBytes = null;
       quickNote("ok", "خلصت الترجمة.");
     }
-    box.classList.remove("is-loading");
-    box.textContent = quick.result;
+    $("#quickResult").textContent = quick.result;
     $("#quickMeta").textContent = RLM + `اللغة الهدف: ${languageName(targetLang)} · ${countWords(quick.source)} كلمة`;
-    wrap.hidden = false;
-    wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#quickResultWrap").hidden = false;
+    $("#quickResultWrap").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
     const proj = makeProject({
       sourceText: quick.source,
@@ -2236,8 +2128,6 @@ ${text}
     await dbPut(proj);
     refreshBadge();
   } catch (err) {
-    wrap.hidden = true;
-    box.classList.remove("is-loading");
     const host = $("#quickStatus");
     host.replaceChildren();
     host.appendChild(apiErrorBanner(err, { retry: () => handleQuickTranslate() }));
@@ -2254,9 +2144,7 @@ async function handleQuickDownload() {
     printTranslation();
     return;
   }
-  const base = quick.fileName
-    ? slugify(quick.fileName.replace(/\.[^.]+$/, ""), "translation")
-    : slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
+  const base = slugify(quick.source.split(/\n/).find((l) => l.trim()) || "ترجمة", "translation");
   if (fmt === "docx") {
     const bytes =
       quick.outBytes ||
@@ -2290,17 +2178,10 @@ async function handleQuickFile(file) {
     return;
   }
   const ext = (file.name.split(".").pop() || "").toLowerCase();
-  const norm = ext === "htm" ? "html" : ext;
-  if (FORMAT_EXT[quick.format] !== norm) {
-    if (READY_FORMATS.includes(norm)) {
-      quick.format = norm;
-      const sel = $("#quickFormat");
-      if (sel) sel.value = norm;
-      updateQuickFormat();
-    } else {
-      quickNote("error", `صيغة ${ext.toUpperCase()} مش مدعومة للرفع. ارفع Word أو نص.`);
-      return;
-    }
+  const expected = FORMAT_EXT[quick.format];
+  if (ext !== expected && !(expected === "html" && ext === "htm")) {
+    quickNote("error", `الملف اللي اخترته ${ext.toUpperCase()}، والصيغة المختارة ${(FORMAT_LABEL[quick.format] || "").toUpperCase()}. اختار نفس الصيغة.`);
+    return;
   }
   quick.fileName = file.name;
   quick.fileBytes = new Uint8Array(await file.arrayBuffer());
@@ -2333,19 +2214,9 @@ function wireQuick() {
   $("#quickFormat").addEventListener("change", updateQuickFormat);
   $("#btnQuickTranslate").addEventListener("click", handleQuickTranslate);
   $("#btnQuickDownload").addEventListener("click", handleQuickDownload);
-  $("#btnQuickCopy").addEventListener("click", async (ev) => {
-    const btn = ev.currentTarget;
+  $("#btnQuickCopy").addEventListener("click", async () => {
     const ok = await copyText(quick.result);
-    if (ok) {
-      btn.textContent = "اتنسخ ✓";
-      btn.classList.add("copied");
-      setTimeout(() => {
-        btn.textContent = "انسخ";
-        btn.classList.remove("copied");
-      }, 1600);
-    } else {
-      toast("المتصفح رفض النسخ. حدّد النص وانسخه يدوي.", "error");
-    }
+    toast(ok ? "تم النسخ." : "المتصفح رفض النسخ.", ok ? "ok" : "error");
   });
   $("#btnPickFile").addEventListener("click", () => $("#quickFile").click());
   $("#quickFile").addEventListener("change", (e) => handleQuickFile(e.target.files && e.target.files[0]));
