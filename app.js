@@ -20,6 +20,9 @@ const DB_NAME = "translationStudio";
 const DB_VERSION = 1;
 const STORE = "projects";
 
+const WORKER_BASE = "https://translation-studio-proxy.bookingzone11.workers.dev";
+const WORKER_DEFAULT_MODEL = "llama-3.3-70b-versatile";
+
 const PRESETS = {
   groq: { baseUrl: "https://api.groq.com/openai/v1" },
   openai: { baseUrl: "https://api.openai.com/v1" },
@@ -34,7 +37,7 @@ const STATUS = {
   reviewed: "مراجَع",
 };
 
-const DEFAULT_SETTINGS = { preset: "groq", baseUrl: PRESETS.groq.baseUrl, apiKey: "", model: "" };
+const DEFAULT_SETTINGS = { preset: "custom", baseUrl: WORKER_BASE + "/v1", apiKey: "", model: WORKER_DEFAULT_MODEL };
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -157,13 +160,13 @@ function saveSettings(next) {
 
 function settingsReady() {
   const s = state.settings;
-  return Boolean(s.apiKey && s.baseUrl && s.model);
+  return Boolean(s.baseUrl && s.model && (s.apiKey || usesReadyServer(s.baseUrl)));
 }
 
 function settingsProblem() {
   const s = state.settings;
   if (!s.baseUrl) return "عنوان الـAPI فاضي. افتح الإعدادات وحدّد عنوان المزوّد.";
-  if (!s.apiKey) return "مفيش مفتاح API محفوظ. افتح الإعدادات وأدخل المفتاح.";
+  if (!s.apiKey && !usesReadyServer(s.baseUrl)) return "مفيش مفتاح API محفوظ. افتح الإعدادات وأدخل المفتاح.";
   if (!s.model) return "مفيش موديل محدد. اضغط «جلب الموديلات» واختار موديل.";
   return "";
 }
@@ -217,10 +220,14 @@ function normalizeBase(url) {
   return String(url || "").trim().replace(/\/+$/, "");
 }
 
+function usesReadyServer(url) {
+  return normalizeBase(url).indexOf(WORKER_BASE) === 0;
+}
+
 async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, timeoutMs = 120000 } = {}) {
   const base = normalizeBase(baseUrl);
   if (!base) throw new ApiError("عنوان الـAPI فاضي. افتح الإعدادات وحدّد عنوان المزوّد.", { kind: "config" });
-  if (!apiKey) throw new ApiError("مفيش مفتاح محفوظ. افتح الإعدادات وأدخل المفتاح.", { kind: "config" });
+  if (!apiKey && !usesReadyServer(base)) throw new ApiError("مفيش مفتاح محفوظ. افتح الإعدادات وأدخل المفتاح.", { kind: "config" });
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -229,7 +236,9 @@ async function apiRequest(path, { method = "GET", body = null, apiKey, baseUrl, 
     res = await fetch(base + path, {
       method,
       mode: "cors",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
+      headers: apiKey
+        ? { "Content-Type": "application/json", Authorization: "Bearer " + apiKey }
+        : { "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     });
@@ -1651,7 +1660,7 @@ async function fetchModels() {
     host.appendChild(banner("error", "حدّد عنوان الـAPI الأول."));
     return;
   }
-  if (!form.apiKey) {
+  if (!form.apiKey && !usesReadyServer(form.baseUrl)) {
     host.appendChild(banner("error", "أدخل المفتاح الأول."));
     return;
   }
@@ -1686,7 +1695,7 @@ async function runConnectionTest() {
     host.appendChild(banner("error", "حدّد عنوان الـAPI الأول."));
     return;
   }
-  if (!form.apiKey) {
+  if (!form.apiKey && !usesReadyServer(form.baseUrl)) {
     host.appendChild(banner("error", "أدخل المفتاح الأول."));
     return;
   }
