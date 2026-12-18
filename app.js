@@ -2726,7 +2726,6 @@ async function handleQuickTranslate() {
         : `مراجعة متعددة المراحل: ترجمة، إعادة صياغة بشرية، تنقيح نهائي، فحص أمانة المعنى. تصحيحات: ${fid.fixes}. فقرات ${report.paragraphs.out}/${report.paragraphs.src}.`;
       quick.report = reportLine;
       quickNote("ok", reportLine);
-      quickNote("ok", "خلصت الترجمة.");
     }
     box.classList.remove("is-loading");
     box.textContent = quick.result;
