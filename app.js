@@ -67,7 +67,7 @@ function toast(message, kind = "") {
   while (wrap.children.length >= 2) wrap.firstElementChild.remove();
   const el = document.createElement("div");
   el.className = "toast" + (kind ? " " + kind : "");
-  el.textContent = message;
+  el.textContent = typeof t === "function" ? t(message) : message;
   wrap.appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";
@@ -82,7 +82,7 @@ function banner(kind, message, { detail = "", actions = [] } = {}) {
   const body = document.createElement("div");
   body.style.minWidth = "0";
   const p = document.createElement("div");
-  p.textContent = message;
+  p.textContent = typeof t === "function" ? t(message) : message;
   body.appendChild(p);
   if (detail) {
     const pre = document.createElement("pre");
@@ -111,7 +111,7 @@ function loadingRow(text) {
   el.className = "loading";
   el.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
   const span = document.createElement("span");
-  span.textContent = text;
+  span.textContent = typeof t === "function" ? t(text) : text;
   el.appendChild(span);
   return el;
 }
@@ -2406,12 +2406,81 @@ function setQuickProgress(done, total, note) {
   const fill = document.getElementById("quickProgressFill");
   const txt = document.getElementById("quickProgressText");
   if (fill) fill.style.width = pct + "%";
-  if (txt) txt.textContent = note || `خلصت ${done} من ${total} دفعة (${pct}%)`;
+  if (txt) txt.textContent = note ? (typeof t === "function" ? t(note) : note) : (isEn() ? `Done ${done} of ${total} steps (${pct}%)` : `خلصت ${done} من ${total} دفعة (${pct}%)`);
 }
 
 function hideQuickProgress() {
   const el = document.getElementById("quickProgress");
   if (el) el.remove();
+}
+
+async function fidelityPass(sourceItems, outItems, lang, opts = {}) {
+  const CHUNK = 10;
+  const res = outItems.slice();
+  let fixes = 0;
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : () => {};
+  const signal = opts.signal;
+  for (let i = 0; i < sourceItems.length; i += CHUNK) {
+    if (signal && signal.aborted) { const e = new Error("stopped"); e.name = "AbortError"; throw e; }
+    const srcChunk = sourceItems.slice(i, i + CHUNK);
+    const outChunk = outItems.slice(i, i + CHUNK);
+    const system =
+      "أنت مدقق أمانة للمعنى. هتاخد أزواج (الأصل، الترجمة) وتراجع كل ترجمة جملة بجملة: " +
+      "لو فيه حذف أو إضافة أو انحراف في المعنى، صحّحه. ممنوع تحسين الأسلوب أو إضافة أي معلومة أو شرح. " +
+      "حافظ على الأرقام والأسماء. " +
+      'رد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب.';
+    const user = JSON.stringify(srcChunk.map((src, k) => ({ src, out: outChunk[k] })));
+    let arr = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const { content } = await chatComplete({
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          json: true,
+          temperature: 0.1,
+        });
+        const parsed = parseModelJson(content);
+        const cand = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
+        if (cand && cand.length === srcChunk.length) {
+          arr = cand.map((v) => (typeof v === "string" ? v : String(v == null ? "" : v)));
+          break;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+      }
+      await sleepMs(600);
+    }
+    if (arr) {
+      for (let k = 0; k < arr.length; k++) {
+        if (arr[k] && arr[k].trim() && arr[k].trim() !== outChunk[k].trim()) {
+          fixes += 1;
+          res[i + k] = arr[k];
+        }
+      }
+    }
+    onProgress(Math.min(i + CHUNK, sourceItems.length));
+    await sleepMs(600);
+  }
+  return { items: res, fixes };
+}
+
+function numbersIn(text) {
+  return (String(text || "").match(/\d+(?:[.,]\d+)?/g) || []).sort().join(",");
+}
+
+function completenessReport(sourceItems, finalItems) {
+  const src = sourceItems.join("\n");
+  const out = finalItems.join("\n");
+  const srcSent = (src.match(/[.!?؟…]+/g) || []).length;
+  const outSent = (out.match(/[.!?؟…]+/g) || []).length;
+  const numbersMatch = numbersIn(src) === numbersIn(out);
+  return {
+    paragraphs: { src: sourceItems.length, out: finalItems.length, ok: sourceItems.length === finalItems.length },
+    sentences: { src: srcSent, out: outSent },
+    numbersMatch,
+  };
 }
 
 async function runQuickPipeline(job) {
@@ -2517,9 +2586,17 @@ async function translateDocxBytes(bytes, targetLang, ctx = {}) {
       ctx.pipeline.glossary = detectGlossary(items.join(" "));
     }
   }
-  const translated = ctx.pipeline
+  let translated = ctx.pipeline
     ? await runQuickPipeline(ctx.pipeline)
     : await translateArray(items, targetLang, "دي فقرات من مستند Word، حافظ على الترقيم والرموز.");
+  if (ctx.pipeline) {
+    try {
+      const fid = await fidelityPass(items, translated, targetLang, { signal: ctx.pipeline.controller.signal });
+      translated = fid.items;
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+    }
+  }
   if (!Array.isArray(translated) || translated.length !== items.length) {
     throw new ApiError("عدد الفقرات المترجمة مش مطابق للأصل، فمش هنستخدم الملف ده.", { kind: "chunk" });
   }
@@ -2633,12 +2710,22 @@ async function handleQuickTranslate() {
         sourceText: text,
       };
       quick.job = job;
-      const outItems = await runQuickPipeline(job);
+      let outItems = await runQuickPipeline(job);
+      const fid = await fidelityPass(job.sourceItems, outItems, targetLang, {
+        signal: job.controller.signal,
+        onProgress: (d) => setQuickProgress(d, job.sourceItems.length, isEn() ? `Meaning fidelity check: ${d} of ${job.sourceItems.length}` : `فحص أمانة المعنى: ${d} من ${job.sourceItems.length}`),
+      });
+      outItems = fid.items;
+      const report = completenessReport(job.sourceItems, outItems);
       quick.source = text;
       quick.raw = (job.results[0] || outItems).join("\n\n");
       quick.result = outItems.join("\n\n");
       quick.outBytes = null;
-      quickNote("ok", "خلصت الترجمة.");
+      const reportLine = isEn()
+        ? `Multi-stage review: translate, human rewrite, final polish, meaning-fidelity check. Fixes: ${fid.fixes}. Paragraphs ${report.paragraphs.out}/${report.paragraphs.src}.`
+        : `مراجعة متعددة المراحل: ترجمة، إعادة صياغة بشرية، تنقيح نهائي، فحص أمانة المعنى. تصحيحات: ${fid.fixes}. فقرات ${report.paragraphs.out}/${report.paragraphs.src}.`;
+      quick.report = reportLine;
+      quickNote("ok", reportLine);
       quickNote("ok", "خلصت الترجمة.");
     }
     box.classList.remove("is-loading");
@@ -3157,6 +3244,40 @@ function renderGlossaryChips() {
    ============================================================ */
 
 const EN_MAP = {"0 كلمة · 0 حرف": "0 words · 0 characters", "Excel — مش متاح بعد": "Excel — not available yet", "Groq (متوافق OpenAI)": "Groq (OpenAI-compatible)", "ODT — مش متاح بعد": "ODT — not available yet", "PowerPoint — مش متاح بعد": "PowerPoint — not available yet", "RTF — مش متاح بعد": "RTF — not available yet", "أدبي": "Literary", "أدبية": "Literary", "أكاديمي": "Academic", "ألماني": "German", "أمينة": "Faithful", "أو ارفع ملف (Word أو نص)": "Or upload a file (Word or text)", "إسباني": "Spanish", "إظهار": "Show", "إظهار الفروق النصية عن الصيغة الأمينة": "Show textual differences from the faithful version", "إعداد المفتاح": "Set up key", "إعدادات المشروع": "Project settings", "إغلاق": "Close", "إقناعية": "Persuasive", "إنجليزي": "English", "إنجليزي بريطاني": "British English", "اختبار الاتصال": "Test connection", "اختيار ملف": "Choose file", "استوديو الترجمة الاحترافي — Made By BLack": "Professional Translation Studio — Made By BLack", "استوديو الترجمة الاحترافي — يعمل بالكامل في المتصفح.": "Professional Translation Studio — runs entirely in your browser.", "اضغط «جلب الموديلات» بعد ما تدخل المفتاح، والقائمة هتتعبّى من الـAPI نفسه.": "Press “Fetch models” after entering the key; the list fills from the API itself.", "الأخطاء المرصودة": "Detected issues", "الأصل": "Original", "الأصل + الصيغ الثلاث + التحليل": "Original + three versions + analysis", "الألمانية": "German", "الإسبانية": "Spanish", "الإعدادات": "Settings", "الإنجليزية": "English", "الإنجليزية الأمريكية": "American English", "الإنجليزية البريطانية": "British English", "الإيطالية": "Italian", "التخصص": "Domain", "الترجمة": "Translation", "التركية": "Turkish", "التطبيق ستاتيك بالكامل: مفيش سيرفر ولا باك إند، وكل الطلبات بتروح من متصفحك للمزوّد مباشرة.": "The app is fully static: no server, no backend. Requests go from your browser straight to the provider.", "الجمهور": "Audience", "الحد العملي في المرحلة الأولى: نص واحد طويل نسبيًا. تقسيم المستندات الضخمة مش متاح بعد.": "Practical limit in this stage: one fairly long text. Splitting very large documents is not available yet.", "الرفع شغال لـ Word (DOCX بتنسيق محفوظ) و TXT و HTML و Markdown و SRT. استخراج نص من PDF و OCR للصور وتقسيم المستندات الطويلة مش متاحة بعد، وكذلك المرحلة 3 (ذاكرة ترجمة وقاعدة مصطلحات).": "Upload works for Word (DOCX with formatting preserved), TXT, HTML, Markdown and SRT. PDF text extraction, image OCR and document splitting are not available yet.", "الروسية": "Russian", "الصق النص، اختار اللغة، واضغط ترجم. خلص.": "Paste your text, pick the language, press Translate. Done.", "الصق النص، اضبط الإعدادات، وبعدين حلّل النص قبل الترجمة. كل حاجة بتشتغل جوه المتصفح، ومفتاح الـAPI بيتحفظ على جهازك بس.": "Paste your text, adjust settings, then analyse it before translating. Everything runs in your browser and the API key stays on your device.", "الصياغة الأصلية قبل إعادة الصياغة البشرية": "The wording before the human rewrite", "الصيغة": "Format", "الصيغة المعروضة حاليًا إلى الحافظة": "Copy the currently shown version to the clipboard", "العربية": "Arabic", "الفرنسية": "French", "اللغة الهدف": "Target language", "المزوّد": "Provider", "المزوّد والمفتاح": "Provider and key", "المسار النهائي:": "Final endpoint:", "المشاريع محفوظة في IndexedDB على هذا الجهاز. تقدر ترجع لأي مشروع وتكمل من نفس المكان.": "Projects are saved in IndexedDB on this device. You can reopen any project and continue where you left off.", "المفتاح (API Key)": "API key", "المفتاح بيتحفظ في": "The key is stored in", "المفتاح بيتحفظ في localStorage على جهازك، وبيتبعت لمزوّد الـAPI اللي تختاره بس.": "The key is stored in localStorage on your device and sent only to the provider you choose.", "الملاحظات": "Notes", "الملاحظات والمراجعة": "Notes and review", "الموديل": "Model", "النبرة": "Tone", "النسخة قبل البشرنة": "Before the human rewrite", "النص المصدر": "Source text", "انسخ": "Copy", "تحريري: إعادة صياغة أسلوبية": "Editorial: stylistic rewrite", "تحريرية": "Editorial", "تحكم كامل في نفس الصفحة: تحليل النص قبل الترجمة، التخصص والنبرة ونمط الترجمة، ثلاث صيغ (أمينة/طبيعية/تحريرية)، ومراجعة مستقلة بتقرير جودة. تحت كمان المشاريع المحفوظة والإعدادات.": "Full control on one page: analyse before translating, set domain, tone and style, get three versions (faithful/natural/editorial), plus an independent review with a quality report. Saved projects and settings are below.", "تحليل النص": "Analyse text", "تخطَّ إلى المحتوى": "Skip to content", "ترجم": "Translate", "ترجمة": "Translation", "تركي": "Turkish", "تسويقي": "Marketing", "تصدير": "Export", "تقرير Word جاهز للمشاركة": "Shareable Word report", "تقرير الجودة": "Quality report", "تقرير المراجعة DOCX": "Review report DOCX", "تقرير المراجعة TXT": "Review report TXT", "تقني": "Technical", "تقنية": "Technical", "تنزيل DOCX": "Download DOCX", "تنزيل TXT": "Download TXT", "تنزيل التقرير DOCX": "Download report DOCX", "تنزيل التقرير TXT": "Download report TXT", "توثيق Groq المتوافق مع OpenAI": "Groq OpenAI-compatible docs", "جارٍ التحقق من إعدادات المفتاح…": "Checking key settings…", "جلب الموديلات": "Fetch models", "حازمة": "Firm", "حذف المفتاح": "Delete key", "حفظ": "Save", "خوارزمية الاتجاه الثنائي (Unicode UAX #9)": "Bidirectional algorithm (Unicode UAX #9)", "رسمية": "Formal", "روسي": "Russian", "طبي": "Medical", "طبيعية": "Natural", "عالي": "High", "عام": "General", "عربي": "Arabic", "على نفس المتصفح. لو مسحت بيانات الموقع، المفتاح بيتمسح.": "in the same browser. If you clear site data, the key is deleted.", "عنوان الـAPI (Base URL)": "API base URL", "فتح تقرير الجودة": "Open quality report", "فرنسي": "French", "قائمة الأخطاء المصنفة": "Categorised issue list", "قانوني": "Legal", "قريب من الأصل: أمانة عالية": "Close to source: high fidelity", "كشف تلقائي": "Auto-detect", "لغة أخرى (اكتبها في الملاحظات)": "Other language (write it in notes)", "لغة المصدر": "Source language", "مالي": "Financial", "متقدم: تحليل النص، التخصص والنبرة، ثلاث صيغ، ومراجعة مستقلة": "Advanced: analysis, domain and tone, three versions, independent review", "متوازن: أمانة + سلاسة": "Balanced: fidelity + fluency", "متوسط": "Medium", "محايدة": "Neutral", "محلّي: طبيعي في اللغة الهدف": "Localised: natural in the target language", "مراجع خارجية": "External references", "مراجعة مستقلة": "Independent review", "مرجع Chat Completions من OpenAI": "OpenAI Chat Completions reference", "مزوّد مخصص": "Custom provider", "مستند Word منسّق بالعربية والإنجليزية": "Formatted Word document in Arabic and English", "مستوى الرسمية": "Formality", "مسح": "Clear", "مسودة": "Draft", "مشاريعي": "My projects", "مشروع ترجمة جديد": "New translation project", "معلومات وحدود": "Info and limits", "مفيش قاموس مدمج في التطبيق. أي قاعدة مصطلحات بتيجي من تحليل الموديل لنصك، ومفيش مصدر خارجي بيتم الاستشهاد بيه من غير رابط.": "There is no built-in dictionary in the app. Any term list comes from the model's analysis of your text, and no external source is cited without a link.", "مفيش ملف": "No file", "ملخص المراجعة": "Review summary", "منخفض": "Low", "موديل الترجمة هو اللي بيحكم على الجودة. التطبيق مش بيدّي نسبة جودة ولا بيضمن خلو النص من الأخطاء.": "The translation model decides quality. The app does not score quality and does not guarantee an error-free text.", "نزّل Word": "Download Word", "نسخ الترجمة": "Copy translation", "نص (TXT)": "Text (TXT)", "نمط الترجمة": "Translation style", "ودّية": "Friendly", "— مرجع لفهم اتجاه النص المختلط.": "— reference for mixed-direction text.", "→ رجوع للمشروع": "→ Back to project", "→ مشاريعي": "→ My projects", "اسم المشروع": "Project name", "اسم الموديل كما يظهر عند المزوّد": "Model name as shown by the provider", "الصق النص هنا… أو ارفع ملف Word أو نص من تحت.": "Paste your text here… or upload a Word file or text below.", "الصق النص هنا… مثال: عقد إيجار، مقال، أو صفحة من مستند.": "Paste your text here… e.g. a lease, an article, or a page from a document.", "مثال: عملاء شركة، طلاب جامعيين، قرّاء عامّون": "e.g. company clients, university students, general readers"};
+Object.assign(EN_MAP, {
+  "خلصت الترجمة.": "Translation finished.",
+  "بيتم الترجمة…": "Translating…",
+  "بيتم ترجمة الملف…": "Translating the file…",
+  "الملف اتقرأ. اضغط ترجم.": "File loaded. Press Translate.",
+  "خلصت الترجمة. نزّل الملف من تحت.": "Translation finished. Download the file below.",
+  "الصق النص أو ارفع ملف الأول.": "Paste text or upload a file first.",
+  "مصمم للملفات الطويلة: بيقسّم الملف دفعات، بيعيد المحاولة لو دفعة فشلت، وتقدر توقف وتكمّل.": "Built for long files: works in batches, retries failed batches, and you can stop and resume.",
+  "دي معاجم خارجية بتفتح في تاب جديد — مفيش قاموس مدمج جوه الأداة.": "These are external dictionaries that open in a new tab — there is no built-in dictionary in the app.",
+  "الشرح ده من الموديل مش من مصدر موثق.": "This explanation comes from the model, not from a verified source.",
+  "اتوقف. تقدر تكمّل من نفس المكان.": "Stopped. You can resume from the same point.",
+  "الترجمة اتوقفت. اضغط «استكمال» لتكمل من نفس الدفعة.": "Translation stopped. Press Resume to continue from the same batch.",
+  "مصطلحات المشروع (دوس على أي مصطلح)": "Project terms (click any term)",
+  "دوّر على مصطلح": "Look up a term",
+  "بحث في معاجم خارجية": "Search external dictionaries",
+  "نبرة الترجمة": "Translation tone",
+  "تلقائي": "Auto",
+  "فصحى معاصرة": "Modern Standard Arabic",
+  "فصحى كلاسيكية": "Classical Arabic",
+  "مصري عامي": "Egyptian colloquial",
+  "نوع النص (للتحكم في المسرد)": "Text type (controls the glossary)",
+  "أسلوب أدبي": "Literary style",
+  "متحرر (افتراضي)": "Free (default)",
+  "حرفي أمين": "Close/literal",
+  "أضف مصطلح": "Add term",
+  "مسرد مصطلحات التخصص": "Domain glossary",
+  "النسخة قبل البشرنة": "Before the human rewrite",
+  "الصياغة الأصلية قبل إعادة الصياغة البشرية": "The wording before the human rewrite",
+  "إيقاف": "Stop",
+  "استكمال": "Resume",
+  "اللغة الهدف": "Target language",
+  "الصيغة": "Format"
+});
+
 const LS_LANG = "translationStudio.lang.v1";
 
 function currentLang() {
