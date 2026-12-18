@@ -2109,6 +2109,46 @@ function ensureRtl(node) {
 }
 
 const PHASE_MODES = ["translate", "humanize", "polish"];
+
+const DOMAIN_TERMS = {
+  legal: [["المستأجر", "tenant"], ["المؤجر", "landlord"], ["الإيجار", "lease"], ["الشرط الجزائي", "penalty clause"], ["التعويض", "compensation"], ["الاختصاص القضائي", "jurisdiction"], ["الطرف الأول", "first party"], ["الطرف الثاني", "second party"], ["الفسخ", "termination"], ["الضمان", "warranty"], ["حسن النية", "good faith"], ["الإقرار", "acknowledgment"], ["الالتزام", "obligation"], ["المخالفة", "breach"]],
+  medical: [["التهاب", "inflammation"], ["التشخيص", "diagnosis"], ["العلاج", "treatment"], ["الجرعة", "dosage"], ["الأعراض", "symptoms"], ["المريض", "patient"], ["الفحص", "examination"], ["المزمن", "chronic"], ["الحاد", "acute"], ["الجراحة", "surgery"], ["المناعة", "immunity"], ["الأشعة", "radiology"]],
+  technical: [["الخادم", "server"], ["قاعدة البيانات", "database"], ["الواجهة البرمجية", "API"], ["الطلب", "request"], ["الاستجابة", "response"], ["التحقق", "validation"], ["النشر", "deployment"], ["المتغير", "variable"], ["الدالة", "function"], ["الذاكرة", "memory"], ["التشفير", "encryption"], ["النسخ الاحتياطي", "backup"]],
+  financial: [["الإيرادات", "revenue"], ["المصروفات", "expenses"], ["الأرباح", "profit"], ["الالتزامات", "liabilities"], ["الأصول", "assets"], ["الميزانية العمومية", "balance sheet"], ["التدفق النقدي", "cash flow"], ["الاستهلاك", "depreciation"], ["المخصصات", "provisions"], ["المراجعة", "audit"]],
+  academic: [["الدراسة", "study"], ["الفرضية", "hypothesis"], ["المنهجية", "methodology"], ["العينة", "sample"], ["النتائج", "findings"], ["المراجع", "references"], ["الاستشهاد", "citation"], ["التحليل", "analysis"], ["الملخص", "abstract"]],
+  marketing: [["العلامة التجارية", "brand"], ["الجمهور المستهدف", "target audience"], ["العرض", "offer"], ["التحويل", "conversion"], ["الحملة", "campaign"], ["الرسالة", "message"], ["الميزة", "benefit"], ["السعر", "pricing"]],
+  journalistic: [["المصدر", "source"], ["التصريح", "statement"], ["التحقيق", "investigation"], ["الخبر", "report"], ["الناطق الرسمي", "spokesperson"], ["الحادث", "incident"]],
+  engineering: [["التحمل", "load"], ["الضغط", "pressure"], ["الصلابة", "rigidity"], ["الصيانة", "maintenance"], ["المواصفات", "specifications"], ["التشغيل", "operation"], ["السلامة", "safety"]]
+};
+
+const DOMAIN_HINTS = {
+  legal: ["عقد", "اتفاق", "قانون", "محكمة", "تعويض", "contract", "agreement", "court", "jurisdiction", "tenant", "lease", "liability"],
+  medical: ["طبي", "مريض", "التهاب", "جرعة", "تشخيص", "patient", "clinical", "diagnosis", "symptoms", "dose", "medical"],
+  technical: ["api", "json", "خادم", "برمج", "كود", "server", "database", "software", "deployment", "function", "code"],
+  financial: ["مالي", "محاسب", "إيراد", "ميزانية", "أرباح", "revenue", "balance sheet", "audit", "cash flow", "ifrs"],
+  academic: ["بحث", "دراسة", "منهجية", "فرضية", "المراجع", "study", "hypothesis", "methodology", "abstract", "citation"],
+  marketing: ["تسويق", "علامة تجارية", "حملة", "إعلان", "براند", "campaign", "brand", "conversion", "audience"],
+  journalistic: ["خبر", "مصدر", "تصريح", "تحقيق", "report", "spokesperson", "investigation", "press"],
+  engineering: ["هندس", "ضغط", "صيانة", "مواصفات", "load", "pressure", "maintenance", "specifications"]
+};
+
+function detectDomain(text) {
+  const t = String(text || "").toLowerCase();
+  let best = "";
+  let bestScore = 0;
+  for (const [d, hints] of Object.entries(DOMAIN_HINTS)) {
+    let score = 0;
+    for (const h of hints) if (t.includes(String(h).toLowerCase())) score += 1;
+    if (score > bestScore) { bestScore = score; best = d; }
+  }
+  return bestScore >= 2 ? best : "";
+}
+
+function detectGlossary(text) {
+  const d = detectDomain(text);
+  if (!d || !DOMAIN_TERMS[d]) return [];
+  return DOMAIN_TERMS[d].map(([ar, en]) => `${en} = ${ar}`);
+}
 const LS_TONE = "translationStudio.tone.v1";
 
 function currentTone() {
@@ -2403,6 +2443,9 @@ async function translateDocxBytes(bytes, targetLang, ctx = {}) {
   const idx = nodes.map((n, i) => i).filter((i) => (nodes[i].textContent || "").trim().length > 0);
   if (!idx.length) throw new Error("مفيش نص قابل للترجمة في المستند.");
   const items = idx.map((i) => nodes[i].textContent);
+  if (ctx.pipeline && (!ctx.pipeline.glossary || !ctx.pipeline.glossary.length)) {
+    ctx.pipeline.glossary = detectGlossary(items.join(" "));
+  }
   const translated = ctx.pipeline
     ? await runQuickPipeline(ctx.pipeline)
     : await translateArray(items, targetLang, "دي فقرات من مستند Word، حافظ على الترقيم والرموز.");
@@ -2510,7 +2553,7 @@ async function handleQuickTranslate() {
         sourceItems: items,
         lang: targetLang,
         extra: "",
-        glossary: [],
+        glossary: detectGlossary(text),
         results: [],
         controller: new AbortController(),
         sourceText: text,
