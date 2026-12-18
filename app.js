@@ -2443,12 +2443,18 @@ async function translateDocxBytes(bytes, targetLang, ctx = {}) {
   const idx = nodes.map((n, i) => i).filter((i) => (nodes[i].textContent || "").trim().length > 0);
   if (!idx.length) throw new Error("مفيش نص قابل للترجمة في المستند.");
   const items = idx.map((i) => nodes[i].textContent);
-  if (ctx.pipeline && (!ctx.pipeline.glossary || !ctx.pipeline.glossary.length)) {
-    ctx.pipeline.glossary = detectGlossary(items.join(" "));
+  if (ctx.pipeline) {
+    ctx.pipeline.sourceItems = items;
+    if (!ctx.pipeline.glossary || !ctx.pipeline.glossary.length) {
+      ctx.pipeline.glossary = detectGlossary(items.join(" "));
+    }
   }
   const translated = ctx.pipeline
     ? await runQuickPipeline(ctx.pipeline)
     : await translateArray(items, targetLang, "دي فقرات من مستند Word، حافظ على الترقيم والرموز.");
+  if (!Array.isArray(translated) || translated.length !== items.length) {
+    throw new ApiError("عدد الفقرات المترجمة مش مطابق للأصل، فمش هنستخدم الملف ده.", { kind: "chunk" });
+  }
   idx.forEach((nodeIdx, k) => {
     nodes[nodeIdx].textContent = translated[k];
     if (targetLang === "ar") ensureRtl(nodes[nodeIdx]);
