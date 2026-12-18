@@ -383,6 +383,14 @@ async function chatJson({ messages, temperature = 0.2, retries = 2, maxTokens = 
   return { parsed: null, raw: last };
 }
 
+const HUMAN_RULES =
+  "ممنوع منعًا باتًا: الحشو وأدوات الربط الجاهزة مثل «علاوة على ذلك» و«بشكل عام» و«من المهم أن» و«في سياق» " +
+  "و«تجدر الإشارة إلى» و«يُعدّ» و«يتميز بأنه»؛ التماثل والتكرار في طول الجمل وبنيتها؛ الترجمات الحرفية للتركيبات الإنجليزية؛ " +
+  "الثوابت الثلاثية المتوازنة المفرطة؛ واللغة المصقولة الزيادة. " +
+  "المطلوب: تفاوت طبيعي في إيقاع الكلام، تعبيرات عربية حقيقية مستخدمة فعلًا، بدايات جمل متنوعة، وطول جملة متفاوت " +
+  "(جملة قصيرة جدًا بجانب جملة أطول). " +
+  "حافظ على كل الأرقام والأسماء والمصطلحات والمعنى كما هو، وممنوع إضافة أو حذف أي معلومة.";
+
 async function humanizeText(text, targetLang) {
   const src = String(text || "").trim();
   if (!src) return "";
@@ -390,16 +398,13 @@ async function humanizeText(text, targetLang) {
     {
       role: "system",
       content:
-        "أنت محرر عربي محترف، مهمتك إعادة صياغة نص مترجم بحيث يبان مكتوبًا بقلم إنسان لا بموديل. " +
-        "قواعدك: نوّع طول الجمل (جمل قصيرة وجمل طويلة)، اكسر التماثل والتكرار، واستخدم تعبيرات عربية طبيعية " +
-        "بدل التركيبات المترجمة حرفيًا من الإنجليزية. اشطب الحشو وأدوات الربط الزائدة مثل «علاوة على ذلك» " +
-        "و«بشكل عام» و«من المهم أن» و«تجدر الإشارة إلى» و«في سياق ما». " +
-        "ممنوع تغيير المعنى أو الأرقام أو الأسماء أو المصطلحات المتخصصة، وممنوع إضافة أي معلومة جديدة. " +
-        "ترد بالنص النهائي فقط، بدون شرح ولا مقدمة ولا علامات اقتباس.",
+        "أنت محرر عربي محترف. مهمتك إعادة صياغة نص مترجم بحيث يقرأ كأن كاتبه إنسان متمكن كتبه بلغته الأم، لا كنص مترجم. " +
+        HUMAN_RULES +
+        " ترد بالنص النهائي فقط، بدون شرح ولا مقدمة ولا علامات اقتباس.",
     },
     {
       role: "user",
-      content: `أعد صياغة النص التالي إلى ${languageName(targetLang)} بصياغة بشرية طبيعية، واحتفظ بكل المعلومات كما هي:
+      content: `أعد صياغة النص التالي إلى ${languageName(targetLang)} بصياغة بشرية طبيعية:
 
 """
 ${src}
@@ -407,7 +412,44 @@ ${src}
     },
   ];
   try {
-    const out = await chatText({ messages, temperature: 0.75 });
+    const out = await chatText({ messages, temperature: 0.85 });
+    const clean = String(out || "")
+      .trim()
+      .replace(/^```[a-z]*\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .replace(/^["'«»]+|["'«»]+$/g, "")
+      .trim();
+    if (!clean) return "";
+    if (clean.length < src.length * 0.55) return "";
+    return clean;
+  } catch (_) {
+    return "";
+  }
+}
+
+async function polishText(text, targetLang) {
+  const src = String(text || "").trim();
+  if (!src) return "";
+  const messages = [
+    {
+      role: "system",
+      content:
+        "أنت مدقق لغوي صارم. هتقرأ نصًا وتصلّح أي أثر يخليه يبان مكتوبًا بآلة: جمل مترجمة حرفيًا، ركاكة، تكرار، حشو، " +
+        "أدوات ربط زايدة، تماثل في طول الجمل أو بنيتها، أو لغة مصقولة زيادة. " +
+        "أعد صياغة المواضع اللي فيها المشكلة بس، وسيب الباقي كما هو، وحافظ على كل الأرقام والأسماء والمصطلحات والمعنى. " +
+        "ترد بالنص النهائي كامل فقط، بدون أي تعليق ولا قائمة تغييرات.",
+    },
+    {
+      role: "user",
+      content: `راجع النص التالي إلى ${languageName(targetLang)} وأرجّع النسخة النهائية:
+
+"""
+${src}
+"""`,
+    },
+  ];
+  try {
+    const out = await chatText({ messages, temperature: 0.4 });
     const clean = String(out || "")
       .trim()
       .replace(/^```[a-z]*\s*/i, "")
@@ -2254,6 +2296,8 @@ ${text}
       quick.outBytes = null;
       const human = await humanizeText(quick.raw, targetLang);
       if (human) quick.result = human;
+      const polished = await polishText(quick.result, targetLang);
+      if (polished) quick.result = polished;
       quickNote("ok", "خلصت الترجمة.");
     }
     box.classList.remove("is-loading");
