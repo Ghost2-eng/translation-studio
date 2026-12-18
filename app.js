@@ -2108,42 +2108,269 @@ function ensureRtl(node) {
   }
 }
 
-async function translateArray(items, targetLang, extra = "") {
-  const out = [];
-  const CHUNK = 25;
-  for (let i = 0; i < items.length; i += CHUNK) {
-    const chunk = items.slice(i, i + CHUNK);
-    const system =
-      "أنت مترجم محترف. هتاخد مصفوفة نصوص من مستند واحد وترجمها كلها للغة المطلوبة. " +
+const PHASE_MODES = ["translate", "humanize", "polish"];
+
+function phaseSystem(mode, targetLang) {
+  if (mode === "translate") {
+    return (
+      "أنت مترجم محترف. هتاخد مصفوفة نصوص من مستند واحد وترجمها كلها إلى " + languageName(targetLang) + ". " +
       'ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب. ' +
-      "ممنوع تدمج عنصرين أو تقسّم عنصر. العنصر الفاضي يرجّع فاضي. ممنوع تترجم الأرقام أو المعادلات أو الأكواد، وسيبها زي ما هي.";
-    const user = `اللغة الهدف: ${languageName(targetLang)}.
-${extra}
-عدد العناصر: ${chunk.length}
-العناصر:
-${JSON.stringify(chunk)}`;
-    const { content } = await chatComplete({
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      json: true,
-      temperature: 0.2,
-    });
-    const parsed = parseModelJson(content);
-    const arr = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
-    if (!arr || arr.length !== chunk.length) {
-      throw new ApiError(`الموديل رجّع عدد نصوص مختلف (${arr ? arr.length : 0} بدل ${chunk.length}). جرّب تاني.`, {
-        kind: "shape",
-        detail: String(content).slice(0, 600),
-      });
+      "ممنوع تدمج عنصرين أو تقسّم عنصر. العنصر الفاضي يرجّع فاضي. ممنوع تترجم الأرقام أو المعادلات أو الأكواد، وسيبها زي ما هي."
+    );
+  }
+  if (mode === "humanize") {
+    return (
+      "أنت محرر محترف. هتاخد مصفوفة نصوص مترجمة وتعيد صياغتها بحيث تقرأ كأن إنسانًا متمكنًا كتبها بلغته الأم. " +
+      HUMAN_RULES +
+      ' ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب، وممنوع تدمج أو تقسّم عنصرًا.'
+    );
+  }
+  return (
+    "أنت مدقق لغوي صارم. هتاخد مصفوفة نصوص وتصلّح أي أثر يخليها تبان مكتوبة بآلة: ترجمة حرفية، ركاكة، تكرار، حشو، " +
+    "أدوات ربط زايدة، تماثل في طول الجمل، أو لغة مصقولة زيادة. أعد صياغة المواضع اللي فيها المشكلة بس، وسيب الباقي كما هو، " +
+    "وحافظ على كل الأرقام والأسماء والمعاني. " +
+    ' ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب.'
+  );
+}
+
+async function mapTextBatch(items, targetLang, mode, opts) {
+  const CHUNK = opts.chunkSize || 16;
+  const out = (opts.existing || []).slice();
+  const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : () => {};
+  const signal = opts.signal;
+  const extra = opts.extra || "";
+  const glossary = opts.glossary || [];
+  const temperature = mode === "translate" ? 0.2 : mode === "humanize" ? 0.8 : 0.4;
+  onProgress(out.length);
+  while (out.length < items.length) {
+    if (signal && signal.aborted) {
+      const e = new Error("stopped");
+      e.name = "AbortError";
+      throw e;
     }
-    out.push(...arr.map((v) => (typeof v === "string" ? v : String(v == null ? "" : v))));
+    const startAt = out.length;
+    const chunk = items.slice(startAt, startAt + CHUNK);
+    const glossaryLine = glossary.length ? `\nمصطلحات لازم تلتزم بها: ${glossary.join(" | ")}` : "";
+    const contextLine = out.length
+      ? `\nآخر جزء مترجم (للسياق والأسلوب فقط، مش جزء من المطلوب): "${String(out[out.length - 1] || "").slice(0, 240)}"`
+      : "";
+    const user =
+      `اللغة الهدف: ${languageName(targetLang)}.\n` +
+      (extra ? extra + "\n" : "") +
+      glossaryLine +
+      contextLine +
+      `\nعدد العناصر: ${chunk.length}\nالعناصر:\n${JSON.stringify(chunk)}`;
+    let arr = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (signal && signal.aborted) {
+        const e = new Error("stopped");
+        e.name = "AbortError";
+        throw e;
+      }
+      try {
+        const { content } = await chatComplete({
+          messages: [
+            { role: "system", content: phaseSystem(mode, targetLang) },
+            { role: "user", content: user },
+          ],
+          json: true,
+          temperature,
+        });
+        const parsed = parseModelJson(content);
+        const cand = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.items) ? parsed.items : null;
+        if (cand && cand.length === chunk.length) {
+          arr = cand.map((v) => (typeof v === "string" ? v : String(v == null ? "" : v)));
+          break;
+        }
+        lastErr = new Error(`عدد العناصر مختلف (${cand ? cand.length : 0} بدل ${chunk.length})`);
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+        lastErr = e;
+      }
+      await sleepMs(600 * attempt);
+    }
+    if (!arr) {
+      throw new ApiError(
+        "دفعة فشلت بعد 3 محاولات" + (lastErr && lastErr.message ? ": " + lastErr.message : ""),
+        { kind: "chunk" }
+      );
+    }
+    out.push(...arr);
+    onProgress(out.length);
+    if (out.length < items.length) await sleepMs(800);
   }
   return out;
 }
 
-async function translateDocxBytes(bytes, targetLang) {
+function sleepMs(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function translateArray(items, targetLang, extra = "", opts = {}) {
+  return mapTextBatch(items, targetLang, "translate", Object.assign({ extra }, opts));
+}
+
+function splitIntoParagraphs(text) {
+  const raw = String(text || "").replace(/\r/g, "");
+  const blocks = raw.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  const out = [];
+  for (const b of blocks) {
+    if (b.length <= 2400) { out.push(b); continue; }
+    const sentences = b.match(/[^.!?؟…]+[.!?؟…]*\s*/g) || [b];
+    let buf = "";
+    for (const snt of sentences) {
+      if ((buf + snt).length > 2000 && buf) { out.push(buf.trim()); buf = snt; }
+      else buf += snt;
+    }
+    if (buf.trim()) out.push(buf.trim());
+  }
+  return out.length ? out : [String(text || "").trim()].filter(Boolean);
+}
+
+function ensureProgressUi() {
+  let el = document.getElementById("quickProgress");
+  if (el) return el;
+  const host = document.getElementById("quickStatus");
+  if (!host || !host.parentNode) return null;
+  el = document.createElement("div");
+  el.id = "quickProgress";
+  el.style.cssText = "margin-top:10px;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px;background:#111116";
+  const bar = document.createElement("div");
+  bar.style.cssText = "height:6px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden";
+  const fill = document.createElement("i");
+  fill.id = "quickProgressFill";
+  fill.style.cssText = "display:block;height:100%;width:0;background:#C8A13A;transition:width .25s";
+  bar.appendChild(fill);
+  const row = document.createElement("div");
+  row.style.cssText = "display:flex;align-items:center;gap:10px;margin-top:8px;font-size:.8rem;color:#9A9689";
+  const txt = document.createElement("span");
+  txt.id = "quickProgressText";
+  txt.textContent = "بيتم التجهيز…";
+  const stop = document.createElement("button");
+  stop.type = "button";
+  stop.className = "ghost small";
+  stop.id = "btnQuickStop";
+  stop.textContent = "إيقاف";
+  const resume = document.createElement("button");
+  resume.type = "button";
+  resume.className = "ghost small";
+  resume.id = "btnQuickResume";
+  resume.textContent = "استكمال";
+  resume.hidden = true;
+  stop.addEventListener("click", () => {
+    if (quick.job && quick.job.controller) quick.job.controller.abort();
+  });
+  resume.addEventListener("click", () => resumeQuickJob());
+  row.appendChild(txt);
+  row.appendChild(stop);
+  row.appendChild(resume);
+  el.appendChild(bar);
+  el.appendChild(row);
+  host.parentNode.insertBefore(el, host.nextSibling);
+  return el;
+}
+
+function setQuickProgress(done, total, note) {
+  const el = ensureProgressUi();
+  if (!el) return;
+  const pct = total ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
+  const fill = document.getElementById("quickProgressFill");
+  const txt = document.getElementById("quickProgressText");
+  if (fill) fill.style.width = pct + "%";
+  if (txt) txt.textContent = note || `خلصت ${done} من ${total} دفعة (${pct}%)`;
+}
+
+function hideQuickProgress() {
+  const el = document.getElementById("quickProgress");
+  if (el) el.remove();
+}
+
+async function runQuickPipeline(job) {
+  const n = job.sourceItems.length;
+  const total = n * 3;
+  let items = job.sourceItems;
+  for (let ph = 0; ph < 3; ph++) {
+    if (job.controller.signal.aborted) {
+      const e = new Error("stopped");
+      e.name = "AbortError";
+      throw e;
+    }
+    const done = job.results[ph];
+    if (done && done.length === items.length) { items = done; continue; }
+    const out = await mapTextBatch(items, job.lang, PHASE_MODES[ph], {
+      extra: ph === 0 ? job.extra : "",
+      signal: job.controller.signal,
+      existing: done || [],
+      glossary: job.glossary || [],
+      onProgress: (d) => setQuickProgress(n * ph + d, total, ph === 0 ? undefined : ph === 1 ? `إعادة صياغة بشرية: ${d} من ${n}` : `مراجعة نهائية: ${d} من ${n}`),
+    });
+    job.results[ph] = out;
+    items = out;
+  }
+  return items;
+}
+
+async function resumeQuickJob() {
+  if (!quick.job) return;
+  const resumeBtn = document.getElementById("btnQuickResume");
+  const stopBtn = document.getElementById("btnQuickStop");
+  if (resumeBtn) resumeBtn.hidden = true;
+  if (stopBtn) stopBtn.hidden = false;
+  quick.job.controller = new AbortController();
+  setBusy(true);
+  $("#btnQuickTranslate").disabled = true;
+  try {
+    const outItems = await runQuickPipeline(quick.job);
+    finishQuickResult(outItems, quick.job);
+  } catch (e) {
+    handleQuickPipelineError(e);
+  } finally {
+    setBusy(false);
+    $("#btnQuickTranslate").disabled = !READY_FORMATS.includes(quick.format);
+  }
+}
+
+function finishQuickResult(outItems, job) {
+  const joined = outItems.join("\n\n");
+  quick.source = job.sourceText || quick.source;
+  quick.raw = job.rawText || joined;
+  quick.result = joined;
+  const box = $("#quickResult");
+  const wrap = $("#quickResultWrap");
+  box.classList.remove("is-loading");
+  box.textContent = quick.result;
+  const preBox = $("#preHumanBox");
+  const preText = $("#preHumanText");
+  if (preBox && preText) {
+    if (quick.raw && quick.raw !== quick.result) { preText.textContent = quick.raw; preBox.hidden = false; }
+    else { preText.textContent = ""; preBox.hidden = true; }
+  }
+  $("#quickMeta").textContent = RLM + `اللغة الهدف: ${languageName(job.lang)} · ${countWords(quick.source)} كلمة`;
+  wrap.hidden = false;
+  hideQuickProgress();
+  quickNote("ok", "خلصت الترجمة.");
+  wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function handleQuickPipelineError(err) {
+  const stopped = err && err.name === "AbortError";
+  const resumeBtn = document.getElementById("btnQuickResume");
+  const stopBtn = document.getElementById("btnQuickStop");
+  if (stopped) {
+    if (resumeBtn) resumeBtn.hidden = false;
+    if (stopBtn) stopBtn.hidden = true;
+    setQuickProgress(0, 1, "اتوقف. تقدر تكمّل من نفس المكان.");
+    quickNote("info", "الترجمة اتوقفت. اضغط «استكمال» لتكمل من نفس الدفعة.");
+    return;
+  }
+  hideQuickProgress();
+  const host = $("#quickStatus");
+  host.replaceChildren();
+  host.appendChild(apiErrorBanner(err, { retry: () => handleQuickTranslate() }));
+}
+
+async function translateDocxBytes(bytes, targetLang, ctx = {}) {
   const entries = await unzipAll(bytes);
   const docKey = "word/document.xml";
   if (!entries.has(docKey)) throw new Error("الملف مش مستند Word صالح (مفيش word/document.xml).");
@@ -2154,11 +2381,10 @@ async function translateDocxBytes(bytes, targetLang) {
   const nodes = Array.from(xml.getElementsByTagNameNS(W, "t"));
   const idx = nodes.map((n, i) => i).filter((i) => (nodes[i].textContent || "").trim().length > 0);
   if (!idx.length) throw new Error("مفيش نص قابل للترجمة في المستند.");
-  const translated = await translateArray(
-    idx.map((i) => nodes[i].textContent),
-    targetLang,
-    "دي فقرات من مستند Word، حافظ على الترقيم والرموز."
-  );
+  const items = idx.map((i) => nodes[i].textContent);
+  const translated = ctx.pipeline
+    ? await runQuickPipeline(ctx.pipeline)
+    : await translateArray(items, targetLang, "دي فقرات من مستند Word، حافظ على الترقيم والرموز.");
   idx.forEach((nodeIdx, k) => {
     nodes[nodeIdx].textContent = translated[k];
     if (targetLang === "ar") ensureRtl(nodes[nodeIdx]);
@@ -2244,7 +2470,11 @@ async function handleQuickTranslate() {
       quickLoading("بيتم ترجمة الملف…");
       let outBytes = null;
       let outText = null;
-      if (quick.format === "docx") outBytes = await translateDocxBytes(quick.fileBytes, targetLang);
+      if (quick.format === "docx") {
+        const job = { sourceItems: [], lang: targetLang, extra: "دي فقرات من مستند Word، حافظ على الترقيم والرموز.", glossary: [], results: [], controller: new AbortController() };
+        quick.job = job;
+        outBytes = await translateDocxBytes(quick.fileBytes, targetLang, { pipeline: job });
+      }
       else if (quick.format === "html") outText = await translateHtmlString(new TextDecoder().decode(quick.fileBytes), targetLang);
       else if (quick.format === "srt") outText = await translateSrtString(new TextDecoder().decode(quick.fileBytes), targetLang);
       else outText = (await translateArray([new TextDecoder().decode(quick.fileBytes)], targetLang, "دي نص كامل من ملف."))[0];
@@ -2254,50 +2484,23 @@ async function handleQuickTranslate() {
       quickNote("ok", "خلصت الترجمة. نزّل الملف من تحت.");
     } else {
       quickLoading("بيتم الترجمة…");
-      const messages = [
-        {
-          role: "system",
-          content:
-            'أنت مترجم ومحرر محترف. قبل ما تترجم، حلّل النص بصمت في دماغك: نوعه، تخصصه، ' +
-            "الجمهور المستهدف، النبرة، مستوى الرسمية، والمصطلحات الأساسية، وطبّق كل ده على الترجمة " +
-            'بدون ما تعرض أي خطوة وسيطة. ترد بكائن JSON واحد فقط: {"translation":"..."} بدون أي نص إضافي. ' +
-            "الترجمة لازم تكون نهائية ومصقولة بأعلى جودة: سليمة لغويًا، طبيعية في اللغة الهدف، أمينة للمعنى. " +
-            "حافظ على فواصل الفقرات، وممنوع تترجم الأرقام أو الأسماء أو الأكواد أو المعادلات، وممنوع تضيف أو تحذف معنى.",
-        },
-        {
-          role: "user",
-          content: `ترجم النص التالي إلى ${languageName(targetLang)} (${targetLang === "en-US" ? "إملاء أمريكي" : targetLang === "en-GB" ? "إملاء بريطاني" : "فصحى معاصرة"}).
-
-النص:
-"""
-${text}
-"""`,
-        },
-      ];
-      const { parsed, raw } = await chatJson({ messages, temperature: 0.25, retries: 2 });
-      let translation =
-        (parsed && (parsed.translation || parsed.text || parsed.output || parsed.result)) ||
-        (typeof parsed === "string" ? parsed : "");
-      translation = String(translation || "").trim().replace(/^["'«»]+|["'«»]+$/g, "");
-      if (!translation) {
-        const plain = await chatText({
-          messages: messages.concat([
-            { role: "assistant", content: String(raw).slice(0, 600) },
-            { role: "user", content: "انسَ صيغة JSON. اكتب الترجمة نفسها كنص عادي فقط، بدون أي شرح أو علامات." },
-          ]),
-          temperature: 0.25,
-        });
-        if (!plain) throw shapeError(raw);
-        translation = plain;
-      }
+      const items = splitIntoParagraphs(text);
+      const job = {
+        sourceItems: items,
+        lang: targetLang,
+        extra: "",
+        glossary: [],
+        results: [],
+        controller: new AbortController(),
+        sourceText: text,
+      };
+      quick.job = job;
+      const outItems = await runQuickPipeline(job);
       quick.source = text;
-      quick.raw = String(translation).trim();
-      quick.result = quick.raw;
+      quick.raw = (job.results[0] || outItems).join("\n\n");
+      quick.result = outItems.join("\n\n");
       quick.outBytes = null;
-      const human = await humanizeText(quick.raw, targetLang);
-      if (human) quick.result = human;
-      const polished = await polishText(quick.result, targetLang);
-      if (polished) quick.result = polished;
+      quickNote("ok", "خلصت الترجمة.");
       quickNote("ok", "خلصت الترجمة.");
     }
     box.classList.remove("is-loading");
@@ -2451,6 +2654,16 @@ function wireQuick() {
   if (advBtn) advBtn.addEventListener("click", () => setView("new"));
   if (setBtn) setBtn.addEventListener("click", () => setView("settings"));
   updateQuickFormat();
+
+  const ta = $("#quickText");
+  if (ta && ta.parentNode && !document.getElementById("longFileNote")) {
+    const note = document.createElement("p");
+    note.id = "longFileNote";
+    note.className = "muted small";
+    note.style.cssText = "margin:6px 0 0;font-size:.78rem;color:#9A9689";
+    note.textContent = "مصمم للملفات الطويلة: بيقسّم الملف دفعات، بيعيد المحاولة لو دفعة فشلت، وتقدر توقف وتكمّل.";
+    ta.parentNode.insertBefore(note, ta.nextSibling);
+  }
 }
 
 wireQuick();
