@@ -2741,8 +2741,6 @@ const TERM_GROUPS = [
     group: "عربي",
     items: [
       { label: "معجم المعاني", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) },
-      { label: "المعجم الوسيط", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D8%A7%D9%84%D9%88%D8%B3%D9%8A%D8%B7" },
-      { label: "لسان العرب", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D9%84%D8%B3%D8%A7%D9%86-%D8%A7%D9%84%D8%B9%D8%B1%D8%A8" },
       { label: "Almaany عربي-عربي", url: (w) => "https://www.almaany.com/ar/dict/ar-ar/" + encodeURIComponent(w) + "/" },
       { label: "المكتبة الشاملة", url: (w) => "https://shamela.ws/search?q=" + encodeURIComponent(w) }
     ]
