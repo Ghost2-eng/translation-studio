@@ -2109,11 +2109,32 @@ function ensureRtl(node) {
 }
 
 const PHASE_MODES = ["translate", "humanize", "polish"];
+const LS_TONE = "translationStudio.tone.v1";
+
+function currentTone() {
+  try {
+    return localStorage.getItem(LS_TONE) || "auto";
+  } catch (_) {
+    return "auto";
+  }
+}
+
+function translationToneLine() {
+  const t = currentTone();
+  if (t === "modern") return "اكتب بالفصحى المعاصرة السهلة (لغة صحف وكتب حديثة، مش لغة تراثية).";
+  if (t === "classical") return "اكتب بالفصحى الكلاسيكية المتينة (تراكيب تراثية جزلة، بلا عامية).";
+  if (t === "egyptian") return "اكتب بالعامية المصرية الطبيعية اللي بنتكلمها، بلا فصحى مصطنعة.";
+  return "اختار المستوى اللغوي المناسب للنص تلقائيًا (فصحى معاصرة افتراضيًا إلا لو النص حواري).";
+}
 
 function phaseSystem(mode, targetLang) {
   if (mode === "translate") {
     return (
       "أنت مترجم محترف. هتاخد مصفوفة نصوص من مستند واحد وترجمها كلها إلى " + languageName(targetLang) + ". " +
+      "ترجم المعنى مش الكلمات: ممنوع التركيب الحرفي أو نقل بنية الجملة الإنجليزية. لو التعبير الحرفي غلط أو غريب في العربية، " +
+      "اكتب اللي العربي هيقوله فعلًا في الموقف ده. أمثلة على الممنوع: «خذ مكان» بدل «حدث/وقع»، «جعل قرار» بدل «اتخذ قرار»، " +
+      "«في نهاية اليوم» بدل «في النهاية»، «على أساس يومي» بدل «يوميًا»، «يقوم بعمل» بدل «يعمل»، و«لديه القدرة على» بدل «يقدر». " +
+      (translationToneLine() ? translationToneLine() + " " : "") +
       'ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب. ' +
       "ممنوع تدمج عنصرين أو تقسّم عنصر. العنصر الفاضي يرجّع فاضي. ممنوع تترجم الأرقام أو المعادلات أو الأكواد، وسيبها زي ما هي."
     );
@@ -2666,16 +2687,55 @@ function wireQuick() {
   }
 }
 
-const TERM_DICTS = [
-  { label: "معاني", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) },
-  { label: "المعجم الوسيط", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D8%A7%D9%84%D9%88%D8%B3%D9%8A%D8%B7" },
-  { label: "Almaany عربي-عربي", url: (w) => "https://www.almaany.com/ar/dict/ar-ar/" + encodeURIComponent(w) + "/" },
-  { label: "Almaany عربي-إنجليزي", url: (w) => "https://www.almaany.com/ar/dict/ar-en/" + encodeURIComponent(w) + "/" },
-  { label: "Reverso Context", url: (w) => "https://context.reverso.net/translation/english-arabic/" + encodeURIComponent(w) },
-  { label: "Linguee", url: (w) => "https://www.linguee.com/arabic-english/search?source=auto&query=" + encodeURIComponent(w) },
-  { label: "Cambridge", url: (w) => "https://dictionary.cambridge.org/dictionary/english-arabic/" + encodeURIComponent(w) },
-  { label: "Merriam-Webster", url: (w) => "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(w) },
-  { label: "Glosbe", url: (w) => "https://glosbe.com/en/ar/" + encodeURIComponent(w) }
+const TERM_GROUPS = [
+  {
+    group: "عربي",
+    items: [
+      { label: "معجم المعاني", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) },
+      { label: "المعجم الوسيط", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D8%A7%D9%84%D9%88%D8%B3%D9%8A%D8%B7" },
+      { label: "لسان العرب", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D9%84%D8%B3%D8%A7%D9%86-%D8%A7%D9%84%D8%B9%D8%B1%D8%A8" },
+      { label: "Almaany عربي-عربي", url: (w) => "https://www.almaany.com/ar/dict/ar-ar/" + encodeURIComponent(w) + "/" },
+      { label: "المكتبة الشاملة", url: (w) => "https://shamela.ws/search?q=" + encodeURIComponent(w) }
+    ]
+  },
+  {
+    group: "عربي ↔ إنجليزي",
+    items: [
+      { label: "Almaany عربي-إنجليزي", url: (w) => "https://www.almaany.com/ar/dict/ar-en/" + encodeURIComponent(w) + "/" },
+      { label: "Almaany إنجليزي-عربي", url: (w) => "https://www.almaany.com/en/dict/en-ar/" + encodeURIComponent(w) + "/" },
+      { label: "Glosbe", url: (w) => "https://glosbe.com/en/ar/" + encodeURIComponent(w) },
+      { label: "Reverso Context", url: (w) => "https://context.reverso.net/translation/english-arabic/" + encodeURIComponent(w) }
+    ]
+  },
+  {
+    group: "إنجليزي",
+    items: [
+      { label: "Cambridge", url: (w) => "https://dictionary.cambridge.org/dictionary/english/" + encodeURIComponent(w) },
+      { label: "Oxford Learner's", url: (w) => "https://www.oxfordlearnersdictionaries.com/definition/english/" + encodeURIComponent(w) },
+      { label: "Merriam-Webster", url: (w) => "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(w) },
+      { label: "Collins", url: (w) => "https://www.collinsdictionary.com/dictionary/english/" + encodeURIComponent(w) },
+      { label: "Longman", url: (w) => "https://www.ldoceonline.com/dictionary/" + encodeURIComponent(w) }
+    ]
+  },
+  {
+    group: "مجالات",
+    items: [
+      { label: "قانوني (Black's)", url: (w) => "https://thelawdictionary.org/" + encodeURIComponent(w) + "/" },
+      { label: "طبي (Merriam-Webster Medical)", url: (w) => "https://www.merriam-webster.com/medical/" + encodeURIComponent(w) },
+      { label: "IATE (مصطلحات أوروبية)", url: (w) => "https://iate.europa.eu/search/standard/result/" + encodeURIComponent(w) },
+      { label: "ProZ (مصطلحات المترجمين)", url: (w) => "https://www.proz.com/search/?term=" + encodeURIComponent(w) }
+    ]
+  },
+  {
+    group: "لغات تانية",
+    items: [
+      { label: "Linguee (ألماني)", url: (w) => "https://www.linguee.com/english-german/search?source=auto&query=" + encodeURIComponent(w) },
+      { label: "dict.cc (ألماني)", url: (w) => "https://www.dict.cc/?s=" + encodeURIComponent(w) },
+      { label: "Leo (ألماني)", url: (w) => "https://dict.leo.org/german-english/" + encodeURIComponent(w) },
+      { label: "WordReference (إسباني)", url: (w) => "https://www.wordreference.com/es/en/translation.asp?spen=" + encodeURIComponent(w) },
+      { label: "WordReference (فرنسي)", url: (w) => "https://www.wordreference.com/fren/" + encodeURIComponent(w) }
+    ]
+  }
 ];
 
 function setupTermSearch() {
@@ -2747,6 +2807,29 @@ function setupTermSearch() {
     if (e.key === "Enter") renderTermLinks(input.value);
   });
   renderGlossaryChips();
+
+  const toneWrap = document.createElement("div");
+  toneWrap.style.cssText = "margin-top:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap";
+  const toneLabel = document.createElement("label");
+  toneLabel.htmlFor = "toneSelect";
+  toneLabel.className = "muted small";
+  toneLabel.textContent = "نبرة الترجمة";
+  const toneSel = document.createElement("select");
+  toneSel.id = "toneSelect";
+  toneSel.style.cssText = "padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:#15151b;color:inherit;font-family:inherit";
+  for (const [val, label] of [["auto", "تلقائي"], ["modern", "فصحى معاصرة"], ["classical", "فصحى كلاسيكية"], ["egyptian", "مصري عامي"]]) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = label;
+    toneSel.appendChild(o);
+  }
+  toneSel.value = currentTone();
+  toneSel.addEventListener("change", () => {
+    try { localStorage.setItem(LS_TONE, toneSel.value); } catch (_) {}
+  });
+  toneWrap.appendChild(toneLabel);
+  toneWrap.appendChild(toneSel);
+  card.appendChild(toneWrap);
 }
 
 function renderTermLinks(term) {
@@ -2754,17 +2837,49 @@ function renderTermLinks(term) {
   const host = document.getElementById("termLinks");
   if (!host) return;
   host.replaceChildren();
+  host.style.display = "block";
   if (!w) return;
-  for (const d of TERM_DICTS) {
-    const a = document.createElement("a");
-    a.className = "ghost small";
-    a.href = d.url(w);
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = d.label;
-    a.style.cssText = "display:inline-block;padding:8px 14px;border:1px solid rgba(255,255,255,.12);border-radius:999px;text-decoration:none;color:inherit;font-size:.85rem";
-    host.appendChild(a);
+  for (const g of TERM_GROUPS) {
+    const title = document.createElement("p");
+    title.className = "muted small";
+    title.style.cssText = "margin:12px 0 6px;font-size:.78rem";
+    title.textContent = g.group;
+    host.appendChild(title);
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center";
+    for (const d of g.items) {
+      const a = document.createElement("a");
+      a.className = "ghost small";
+      a.href = d.url(w);
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = d.label;
+      a.style.cssText = "display:inline-block;padding:7px 13px;border:1px solid rgba(255,255,255,.12);border-radius:999px;text-decoration:none;color:inherit;font-size:.82rem";
+      row.appendChild(a);
+    }
+    const all = document.createElement("button");
+    all.type = "button";
+    all.className = "ghost small";
+    all.textContent = "افتح الكل";
+    all.style.cssText = "padding:7px 13px;border:1px solid rgba(201,161,58,.5);border-radius:999px;font-size:.82rem;color:#C8A13A";
+    all.addEventListener("click", () => {
+      let i = 0;
+      const tick = () => {
+        if (i >= g.items.length) return;
+        window.open(g.items[i].url(w), "_blank", "noopener");
+        i++;
+        setTimeout(tick, 250);
+      };
+      tick();
+    });
+    row.appendChild(all);
+    host.appendChild(row);
   }
+  const note = document.createElement("p");
+  note.className = "muted small";
+  note.style.cssText = "margin:10px 0 0;font-size:.76rem";
+  note.textContent = "دي معاجم خارجية بتفتح في تاب جديد — مفيش قاموس مدمج جوه الأداة.";
+  host.appendChild(note);
 }
 
 async function explainTerm(term) {
