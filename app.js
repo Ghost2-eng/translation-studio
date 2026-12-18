@@ -2412,6 +2412,7 @@ function finishQuickResult(outItems, job) {
   hideQuickProgress();
   quickNote("ok", "خلصت الترجمة.");
   wrap.scrollIntoView({ behavior: "smooth", block: "start" });
+  try { renderVersions(); } catch (_) {}
 }
 
 function handleQuickPipelineError(err) {
@@ -2604,6 +2605,7 @@ async function handleQuickTranslate() {
     proj.model = state.settings.model || "";
     setStatus(proj, "translated");
     await dbPut(proj);
+    await snapshotVersion(proj, "translation");
     refreshBadge();
   } catch (err) {
     wrap.hidden = true;
@@ -2981,8 +2983,306 @@ function renderGlossaryChips() {
   }
 }
 
+
+/* ============================================================
+   i18n + Ask (brain) + Backup/versions
+   ============================================================ */
+
+const EN_MAP = {"0 كلمة · 0 حرف": "0 words · 0 characters", "Excel — مش متاح بعد": "Excel — not available yet", "Groq (متوافق OpenAI)": "Groq (OpenAI-compatible)", "ODT — مش متاح بعد": "ODT — not available yet", "PowerPoint — مش متاح بعد": "PowerPoint — not available yet", "RTF — مش متاح بعد": "RTF — not available yet", "أدبي": "Literary", "أدبية": "Literary", "أكاديمي": "Academic", "ألماني": "German", "أمينة": "Faithful", "أو ارفع ملف (Word أو نص)": "Or upload a file (Word or text)", "إسباني": "Spanish", "إظهار": "Show", "إظهار الفروق النصية عن الصيغة الأمينة": "Show textual differences from the faithful version", "إعداد المفتاح": "Set up key", "إعدادات المشروع": "Project settings", "إغلاق": "Close", "إقناعية": "Persuasive", "إنجليزي": "English", "إنجليزي بريطاني": "British English", "اختبار الاتصال": "Test connection", "اختيار ملف": "Choose file", "استوديو الترجمة الاحترافي — Made By BLack": "Professional Translation Studio — Made By BLack", "استوديو الترجمة الاحترافي — يعمل بالكامل في المتصفح.": "Professional Translation Studio — runs entirely in your browser.", "اضغط «جلب الموديلات» بعد ما تدخل المفتاح، والقائمة هتتعبّى من الـAPI نفسه.": "Press “Fetch models” after entering the key; the list fills from the API itself.", "الأخطاء المرصودة": "Detected issues", "الأصل": "Original", "الأصل + الصيغ الثلاث + التحليل": "Original + three versions + analysis", "الألمانية": "German", "الإسبانية": "Spanish", "الإعدادات": "Settings", "الإنجليزية": "English", "الإنجليزية الأمريكية": "American English", "الإنجليزية البريطانية": "British English", "الإيطالية": "Italian", "التخصص": "Domain", "الترجمة": "Translation", "التركية": "Turkish", "التطبيق ستاتيك بالكامل: مفيش سيرفر ولا باك إند، وكل الطلبات بتروح من متصفحك للمزوّد مباشرة.": "The app is fully static: no server, no backend. Requests go from your browser straight to the provider.", "الجمهور": "Audience", "الحد العملي في المرحلة الأولى: نص واحد طويل نسبيًا. تقسيم المستندات الضخمة مش متاح بعد.": "Practical limit in this stage: one fairly long text. Splitting very large documents is not available yet.", "الرفع شغال لـ Word (DOCX بتنسيق محفوظ) و TXT و HTML و Markdown و SRT. استخراج نص من PDF و OCR للصور وتقسيم المستندات الطويلة مش متاحة بعد، وكذلك المرحلة 3 (ذاكرة ترجمة وقاعدة مصطلحات).": "Upload works for Word (DOCX with formatting preserved), TXT, HTML, Markdown and SRT. PDF text extraction, image OCR and document splitting are not available yet.", "الروسية": "Russian", "الصق النص، اختار اللغة، واضغط ترجم. خلص.": "Paste your text, pick the language, press Translate. Done.", "الصق النص، اضبط الإعدادات، وبعدين حلّل النص قبل الترجمة. كل حاجة بتشتغل جوه المتصفح، ومفتاح الـAPI بيتحفظ على جهازك بس.": "Paste your text, adjust settings, then analyse it before translating. Everything runs in your browser and the API key stays on your device.", "الصياغة الأصلية قبل إعادة الصياغة البشرية": "The wording before the human rewrite", "الصيغة": "Format", "الصيغة المعروضة حاليًا إلى الحافظة": "Copy the currently shown version to the clipboard", "العربية": "Arabic", "الفرنسية": "French", "اللغة الهدف": "Target language", "المزوّد": "Provider", "المزوّد والمفتاح": "Provider and key", "المسار النهائي:": "Final endpoint:", "المشاريع محفوظة في IndexedDB على هذا الجهاز. تقدر ترجع لأي مشروع وتكمل من نفس المكان.": "Projects are saved in IndexedDB on this device. You can reopen any project and continue where you left off.", "المفتاح (API Key)": "API key", "المفتاح بيتحفظ في": "The key is stored in", "المفتاح بيتحفظ في localStorage على جهازك، وبيتبعت لمزوّد الـAPI اللي تختاره بس.": "The key is stored in localStorage on your device and sent only to the provider you choose.", "الملاحظات": "Notes", "الملاحظات والمراجعة": "Notes and review", "الموديل": "Model", "النبرة": "Tone", "النسخة قبل البشرنة": "Before the human rewrite", "النص المصدر": "Source text", "انسخ": "Copy", "تحريري: إعادة صياغة أسلوبية": "Editorial: stylistic rewrite", "تحريرية": "Editorial", "تحكم كامل في نفس الصفحة: تحليل النص قبل الترجمة، التخصص والنبرة ونمط الترجمة، ثلاث صيغ (أمينة/طبيعية/تحريرية)، ومراجعة مستقلة بتقرير جودة. تحت كمان المشاريع المحفوظة والإعدادات.": "Full control on one page: analyse before translating, set domain, tone and style, get three versions (faithful/natural/editorial), plus an independent review with a quality report. Saved projects and settings are below.", "تحليل النص": "Analyse text", "تخطَّ إلى المحتوى": "Skip to content", "ترجم": "Translate", "ترجمة": "Translation", "تركي": "Turkish", "تسويقي": "Marketing", "تصدير": "Export", "تقرير Word جاهز للمشاركة": "Shareable Word report", "تقرير الجودة": "Quality report", "تقرير المراجعة DOCX": "Review report DOCX", "تقرير المراجعة TXT": "Review report TXT", "تقني": "Technical", "تقنية": "Technical", "تنزيل DOCX": "Download DOCX", "تنزيل TXT": "Download TXT", "تنزيل التقرير DOCX": "Download report DOCX", "تنزيل التقرير TXT": "Download report TXT", "توثيق Groq المتوافق مع OpenAI": "Groq OpenAI-compatible docs", "جارٍ التحقق من إعدادات المفتاح…": "Checking key settings…", "جلب الموديلات": "Fetch models", "حازمة": "Firm", "حذف المفتاح": "Delete key", "حفظ": "Save", "خوارزمية الاتجاه الثنائي (Unicode UAX #9)": "Bidirectional algorithm (Unicode UAX #9)", "رسمية": "Formal", "روسي": "Russian", "طبي": "Medical", "طبيعية": "Natural", "عالي": "High", "عام": "General", "عربي": "Arabic", "على نفس المتصفح. لو مسحت بيانات الموقع، المفتاح بيتمسح.": "in the same browser. If you clear site data, the key is deleted.", "عنوان الـAPI (Base URL)": "API base URL", "فتح تقرير الجودة": "Open quality report", "فرنسي": "French", "قائمة الأخطاء المصنفة": "Categorised issue list", "قانوني": "Legal", "قريب من الأصل: أمانة عالية": "Close to source: high fidelity", "كشف تلقائي": "Auto-detect", "لغة أخرى (اكتبها في الملاحظات)": "Other language (write it in notes)", "لغة المصدر": "Source language", "مالي": "Financial", "متقدم: تحليل النص، التخصص والنبرة، ثلاث صيغ، ومراجعة مستقلة": "Advanced: analysis, domain and tone, three versions, independent review", "متوازن: أمانة + سلاسة": "Balanced: fidelity + fluency", "متوسط": "Medium", "محايدة": "Neutral", "محلّي: طبيعي في اللغة الهدف": "Localised: natural in the target language", "مراجع خارجية": "External references", "مراجعة مستقلة": "Independent review", "مرجع Chat Completions من OpenAI": "OpenAI Chat Completions reference", "مزوّد مخصص": "Custom provider", "مستند Word منسّق بالعربية والإنجليزية": "Formatted Word document in Arabic and English", "مستوى الرسمية": "Formality", "مسح": "Clear", "مسودة": "Draft", "مشاريعي": "My projects", "مشروع ترجمة جديد": "New translation project", "معلومات وحدود": "Info and limits", "مفيش قاموس مدمج في التطبيق. أي قاعدة مصطلحات بتيجي من تحليل الموديل لنصك، ومفيش مصدر خارجي بيتم الاستشهاد بيه من غير رابط.": "There is no built-in dictionary in the app. Any term list comes from the model's analysis of your text, and no external source is cited without a link.", "مفيش ملف": "No file", "ملخص المراجعة": "Review summary", "منخفض": "Low", "موديل الترجمة هو اللي بيحكم على الجودة. التطبيق مش بيدّي نسبة جودة ولا بيضمن خلو النص من الأخطاء.": "The translation model decides quality. The app does not score quality and does not guarantee an error-free text.", "نزّل Word": "Download Word", "نسخ الترجمة": "Copy translation", "نص (TXT)": "Text (TXT)", "نمط الترجمة": "Translation style", "ودّية": "Friendly", "— مرجع لفهم اتجاه النص المختلط.": "— reference for mixed-direction text.", "→ رجوع للمشروع": "→ Back to project", "→ مشاريعي": "→ My projects", "اسم المشروع": "Project name", "اسم الموديل كما يظهر عند المزوّد": "Model name as shown by the provider", "الصق النص هنا… أو ارفع ملف Word أو نص من تحت.": "Paste your text here… or upload a Word file or text below.", "الصق النص هنا… مثال: عقد إيجار، مقال، أو صفحة من مستند.": "Paste your text here… e.g. a lease, an article, or a page from a document.", "مثال: عملاء شركة، طلاب جامعيين، قرّاء عامّون": "e.g. company clients, university students, general readers"};
+const LS_LANG = "translationStudio.lang.v1";
+
+function currentLang() {
+  try { return localStorage.getItem(LS_LANG) || "en"; } catch (_) { return "en"; }
+}
+
+function isEn() { return currentLang() === "en"; }
+
+function t(s) {
+  const k = String(s == null ? "" : s);
+  if (!isEn()) return k;
+  return EN_MAP[k] || k;
+}
+
+const ORIG_TEXT = new WeakMap();
+
+function applyLang() {
+  const en = isEn();
+  document.documentElement.lang = en ? "en" : "ar";
+  document.documentElement.dir = en ? "ltr" : "rtl";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const raw = ORIG_TEXT.has(n) ? ORIG_TEXT.get(n) : n.nodeValue;
+    if (!ORIG_TEXT.has(n)) ORIG_TEXT.set(n, raw);
+    const key = String(raw).trim();
+    if (!key) continue;
+    n.nodeValue = en && EN_MAP[key] ? String(raw).replace(key, EN_MAP[key]) : raw;
+  }
+  for (const el of document.querySelectorAll("[placeholder]")) {
+    if (!el.dataset.phOrig) el.dataset.phOrig = el.getAttribute("placeholder") || "";
+    const o = el.dataset.phOrig;
+    el.setAttribute("placeholder", en && EN_MAP[o] ? EN_MAP[o] : o);
+  }
+  for (const el of document.querySelectorAll("[title]")) {
+    if (!el.dataset.ttOrig) el.dataset.ttOrig = el.getAttribute("title") || "";
+    const o = el.dataset.ttOrig;
+    el.setAttribute("title", en && EN_MAP[o] ? EN_MAP[o] : o);
+  }
+  const btn = document.getElementById("btnLang");
+  if (btn) btn.textContent = en ? "AR" : "EN";
+}
+
+function toggleLang() {
+  try { localStorage.setItem(LS_LANG, isEn() ? "ar" : "en"); } catch (_) {}
+  applyLang();
+}
+
+function mountLangToggle() {
+  const banner = document.querySelector("header, .topbar, .brand");
+  const host = document.querySelector("header") || (banner ? banner.parentNode : null);
+  if (!host || document.getElementById("btnLang")) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.id = "btnLang";
+  b.className = "ghost small";
+  b.style.cssText = "margin-inline-start:8px;padding:6px 12px;border:1px solid rgba(255,255,255,.15);border-radius:999px;background:transparent;color:inherit;font-family:inherit;font-size:.8rem;cursor:pointer";
+  b.textContent = isEn() ? "AR" : "EN";
+  b.addEventListener("click", toggleLang);
+  host.appendChild(b);
+}
+
+/* ---------------- Ask (the brain) ---------------- */
+
+function askCard() {
+  const main = document.querySelector("main") || document.querySelector(".wrap") || document.body;
+  if (document.getElementById("askCard")) return;
+  const card = document.createElement("section");
+  card.className = "card";
+  card.id = "askCard";
+  card.style.cssText = "margin-bottom:18px";
+  card.innerHTML = `
+    <div class="card-head"><h2 id="askTitle">Ask</h2><span class="muted small" id="askHint">One box: translate, review, explain a term, or improve a text.</span></div>
+    <textarea id="askInput" dir="auto" style="min-height:96px" placeholder="e.g. Translate this to Arabic, legal — paste the text below…"></textarea>
+    <div class="actions" style="margin-top:12px"><button class="primary" id="btnAsk" type="button">Run</button></div>
+    <div id="askStatus" class="mt8"></div>
+    <div id="askResultWrap" hidden style="margin-top:12px">
+      <div class="card-head"><h2 id="askResultTitle">Result</h2><span class="muted small" id="askDid"></span></div>
+      <div class="doc-text result-box" id="askResult" dir="auto"></div>
+    </div>
+  `;
+  main.insertBefore(card, main.firstChild);
+  document.getElementById("btnAsk").addEventListener("click", runAsk);
+}
+
+const ASK_SYSTEM =
+  "You are the intent router of a translation studio. Read the user's command and return ONE JSON object only with keys: " +
+  '"intent" (one of: translate, review, improve, term, unclear), "language" (target language name in English, or ""), ' +
+  '"text" (the text to work on, or ""), "term" (a term to look up, or ""), "question" (one short clarifying question if intent is unclear, else ""). ' +
+  "If the command is a translation request, put the text to translate in \"text\". If it asks to review or improve a text, put that text in \"text\". " +
+  "No prose outside the JSON.";
+
+async function classifyAsk(cmd) {
+  const { parsed } = await chatJson({
+    messages: [
+      { role: "system", content: ASK_SYSTEM },
+      { role: "user", content: cmd },
+    ],
+    temperature: 0,
+    retries: 1,
+    maxTokens: 700,
+  });
+  return parsed || { intent: "unclear", question: "What exactly should I do with this?" };
+}
+
+function askNote(kind, msg) {
+  const host = document.getElementById("askStatus");
+  if (!host) return;
+  host.replaceChildren();
+  if (msg) host.appendChild(banner(kind, msg));
+}
+
+async function runAsk() {
+  const input = document.getElementById("askInput");
+  const cmd = (input ? input.value : "").trim();
+  if (!cmd) return;
+  const btn = document.getElementById("btnAsk");
+  if (btn) btn.disabled = true;
+  askNote("info", isEn() ? "Working…" : "بيتم التنفيذ…");
+  const resWrap = document.getElementById("askResultWrap");
+  const res = document.getElementById("askResult");
+  const did = document.getElementById("askDid");
+  try {
+    const plan = await classifyAsk(cmd);
+    const intent = String(plan.intent || "unclear");
+    const body = String(plan.text || "").trim() || (cmd.length > 40 ? cmd : "");
+    const lang = String(plan.language || "").toLowerCase();
+    const targetLang = /arab/.test(lang) ? "ar" : /english|إنجليز/.test(lang) ? "en-US" : ($("#quickLang") ? $("#quickLang").value : "ar");
+
+    if (intent === "term") {
+      const term = String(plan.term || body || cmd).trim();
+      const ti = document.getElementById("termInput");
+      if (ti) ti.value = term;
+      renderTermLinks(term);
+      await explainTerm(term);
+      const out = document.getElementById("termExplainOut");
+      if (resWrap && res && out) {
+        res.hidden = false;
+        resWrap.hidden = false;
+        res.textContent = out.textContent;
+        if (did) did.textContent = (isEn() ? "Looked up the term: " : "بحثت عن المصطلح: ") + term;
+      }
+      askNote("ok", "");
+      return;
+    }
+
+    if (intent === "unclear" || (!body && intent !== "term")) {
+      const q = String(plan.question || "").trim() || (isEn() ? "What should I do with this? Translate, review, improve, or look up a term?" : "أعمل إيه بالنص ده؟ ترجمة، مراجعة، تحسين، ولا بحث عن مصطلح؟");
+      askNote("info", q);
+      return;
+    }
+
+    let resultText = "";
+    let didLine = "";
+    if (intent === "translate") {
+      const items = splitIntoParagraphs(body);
+      const job = { sourceItems: items, lang: targetLang, extra: "", glossary: detectGlossary(body), results: [], controller: new AbortController() };
+      const outItems = await runQuickPipeline(job);
+      resultText = outItems.join("\n\n");
+      didLine = isEn() ? "Translated in 3 passes (translate, human rewrite, final review)." : "ترجمت على 3 مراحل (ترجمة، إعادة صياغة بشرية، مراجعة نهائية).";
+    } else if (intent === "improve") {
+      const h = await humanizeText(body, targetLang);
+      const p = await polishText(h || body, targetLang);
+      resultText = p || h || body;
+      didLine = isEn() ? "Rewrote the text to read like a human wrote it, then reviewed it." : "أعدت صياغة النص بأسلوب بشري، وبعدها راجعته.";
+    } else {
+      resultText = await chatText({
+        messages: [
+          {
+            role: "system",
+            content: isEn()
+              ? "You are a strict bilingual reviewer. Check the text for accuracy, awkward phrasing, literal translations, repetition and terminology. Return a short list of concrete fixes, then a clean revised version."
+              : "أنت مراجع صارم. راجع النص من حيث الدقة والركاكة والترجمة الحرفية والتكرار والمصطلحات. ارجع بقائمة إصلاحات محددة، وبعدها نسخة مصححة نظيفة.",
+          },
+          { role: "user", content: body },
+        ],
+        temperature: 0.2,
+      });
+      didLine = isEn() ? "Reviewed the text and returned fixes plus a clean version." : "راجعت النص ورجّعت إصلاحات ونسخة نظيفة.";
+    }
+    if (resWrap && res) {
+      resWrap.hidden = false;
+      res.textContent = resultText;
+      if (did) did.textContent = didLine;
+      resWrap.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    askNote("ok", "");
+  } catch (e) {
+    askNote("error", (isEn() ? "Something failed: " : "حصل خطأ: ") + String(e && e.message ? e.message : e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* ---------------- Backup, autosave and versions ---------------- */
+
+async function exportAllProjects() {
+  const all = await dbAll();
+  const payload = { app: "translation-studio", version: 1, exportedAt: new Date().toISOString(), projects: all };
+  downloadBytes(new TextEncoder().encode(JSON.stringify(payload, null, 2)), "translation-studio-backup-" + new Date().toISOString().slice(0, 10) + ".json", "application/json");
+  toast(isEn() ? "Backup downloaded." : "النسخة الاحتياطية اتنزلت.", "ok");
+}
+
+async function importProjects(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data) ? data : data && Array.isArray(data.projects) ? data.projects : null;
+    if (!list) throw new Error(isEn() ? "Not a valid backup file." : "الملف مش نسخة احتياطية صالحة.");
+    for (const p of list) if (p && p.id) await dbPut(p);
+    refreshBadge();
+    toast((isEn() ? "Imported projects: " : "اتستوردت مشاريع: ") + list.length, "ok");
+  } catch (e) {
+    toast((isEn() ? "Import failed: " : "الاستيراد فشل: ") + String(e && e.message ? e.message : e), "error");
+  }
+}
+
+function backupCard() {
+  const host = document.getElementById("advancedBody");
+  if (!host || document.getElementById("backupCard")) return;
+  const card = document.createElement("div");
+  card.className = "card";
+  card.id = "backupCard";
+  card.innerHTML = `
+    <div class="card-head"><h2 id="backupTitle">Backup</h2><span class="muted small" id="backupHint">Everything stays on this device; export a copy any time.</span></div>
+    <div class="actions" style="margin-top:10px">
+      <button class="ghost small" id="btnExportAll" type="button">Export all projects</button>
+      <button class="ghost small" id="btnImportPick" type="button">Import backup</button>
+      <input id="importFile" type="file" accept=".json" hidden>
+    </div>
+    <div id="versionsBox" style="margin-top:14px"></div>
+  `;
+  host.insertBefore(card, host.firstChild);
+  document.getElementById("btnExportAll").addEventListener("click", exportAllProjects);
+  const pick = document.getElementById("btnImportPick");
+  const file = document.getElementById("importFile");
+  pick.addEventListener("click", () => file.click());
+  file.addEventListener("change", (e) => importProjects(e.target.files && e.target.files[0]));
+  renderVersions();
+}
+
+async function snapshotVersion(project, label) {
+  try {
+    const all = await dbAll();
+    const rec = all.find((p) => p && p.id === project.id) || project;
+    rec.versions = Array.isArray(rec.versions) ? rec.versions : [];
+    rec.versions.unshift({ at: new Date().toISOString(), label: label || "translation", text: project.translation && project.translation.natural ? project.translation.natural : (project.sourceText || "") });
+    rec.versions = rec.versions.slice(0, 5);
+    await dbPut(rec);
+  } catch (_) {}
+}
+
+async function renderVersions() {
+  const box = document.getElementById("versionsBox");
+  if (!box) return;
+  const all = await dbAll();
+  const withVersions = all.filter((p) => p && Array.isArray(p.versions) && p.versions.length);
+  box.replaceChildren();
+  if (!withVersions.length) return;
+  const title = document.createElement("p");
+  title.className = "muted small";
+  title.textContent = isEn() ? "Version history (last 5 per project)" : "سجل النسخ (آخر 5 لكل مشروع)";
+  box.appendChild(title);
+  for (const p of withVersions.slice(0, 5)) {
+    const row = document.createElement("div");
+    row.style.cssText = "margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap";
+    const name = document.createElement("span");
+    name.className = "muted small";
+    name.textContent = (p.name || p.id) + " · " + p.versions.length;
+    row.appendChild(name);
+    for (const v of p.versions.slice(0, 3)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ghost small";
+      b.textContent = new Date(v.at).toLocaleString();
+      b.addEventListener("click", () => {
+        const ta = document.getElementById("quickText");
+        if (ta) { ta.value = v.text || ""; ta.focus(); }
+        toast(isEn() ? "Version loaded into the text box." : "النسخة اتحطت في مربع النص.", "ok");
+      });
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+}
+
+
 wireQuick();
 setupTermSearch();
+mountLangToggle();
+askCard();
+backupCard();
+applyLang();
 setView("simple");
 
 /* ------------------------------------------------------------
