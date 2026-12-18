@@ -2666,7 +2666,161 @@ function wireQuick() {
   }
 }
 
+const TERM_DICTS = [
+  { label: "معاني", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) },
+  { label: "المعجم الوسيط", url: (w) => "https://www.maajim.com/dictionary/" + encodeURIComponent(w) + "/%D8%A7%D9%84%D9%88%D8%B3%D9%8A%D8%B7" },
+  { label: "Almaany عربي-عربي", url: (w) => "https://www.almaany.com/ar/dict/ar-ar/" + encodeURIComponent(w) + "/" },
+  { label: "Almaany عربي-إنجليزي", url: (w) => "https://www.almaany.com/ar/dict/ar-en/" + encodeURIComponent(w) + "/" },
+  { label: "Reverso Context", url: (w) => "https://context.reverso.net/translation/english-arabic/" + encodeURIComponent(w) },
+  { label: "Linguee", url: (w) => "https://www.linguee.com/arabic-english/search?source=auto&query=" + encodeURIComponent(w) },
+  { label: "Cambridge", url: (w) => "https://dictionary.cambridge.org/dictionary/english-arabic/" + encodeURIComponent(w) },
+  { label: "Merriam-Webster", url: (w) => "https://www.merriam-webster.com/dictionary/" + encodeURIComponent(w) },
+  { label: "Glosbe", url: (w) => "https://glosbe.com/en/ar/" + encodeURIComponent(w) }
+];
+
+function setupTermSearch() {
+  const host = document.getElementById("advancedBody");
+  if (!host || document.getElementById("termSearchCard")) return;
+  const card = document.createElement("div");
+  card.className = "card";
+  card.id = "termSearchCard";
+  const head = document.createElement("div");
+  head.className = "card-head";
+  head.innerHTML = '<h2>دوّر على مصطلح</h2><span class="muted small">بحث في معاجم خارجية</span>';
+  const row = document.createElement("div");
+  row.className = "input-row";
+  row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px";
+  const input = document.createElement("input");
+  input.id = "termInput";
+  input.type = "text";
+  input.dir = "auto";
+  input.placeholder = "اكتب كلمة أو مصطلح…";
+  input.style.cssText = "flex:1 1 220px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:#15151b;color:inherit;font-family:inherit";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "ghost small";
+  btn.id = "btnTermSearch";
+  btn.textContent = "اعرض المعاجم";
+  const explain = document.createElement("button");
+  explain.type = "button";
+  explain.className = "ghost small";
+  explain.id = "btnTermExplain";
+  explain.textContent = "شرح من الموديل";
+  row.appendChild(input);
+  row.appendChild(btn);
+  row.appendChild(explain);
+  const links = document.createElement("div");
+  links.id = "termLinks";
+  links.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:10px";
+  const glTitle = document.createElement("p");
+  glTitle.className = "muted small";
+  glTitle.id = "termGlossaryTitle";
+  glTitle.textContent = "مصطلحات المشروع (دوس على أي مصطلح)";
+  glTitle.hidden = true;
+  glTitle.style.marginTop = "12px";
+  const gl = document.createElement("div");
+  gl.id = "termGlossary";
+  gl.style.cssText = "display:flex;flex-wrap:wrap;gap:8px";
+  const out = document.createElement("div");
+  out.id = "termExplainOut";
+  out.className = "doc-text result-box";
+  out.dir = "auto";
+  out.hidden = true;
+  out.style.marginTop = "10px";
+  const disc = document.createElement("p");
+  disc.className = "muted small";
+  disc.id = "termDisclaimer";
+  disc.textContent = "الشرح ده من الموديل مش من مصدر موثق.";
+  disc.hidden = true;
+  card.appendChild(head);
+  card.appendChild(row);
+  card.appendChild(links);
+  card.appendChild(glTitle);
+  card.appendChild(gl);
+  card.appendChild(out);
+  card.appendChild(disc);
+  host.insertBefore(card, host.firstChild);
+
+  btn.addEventListener("click", () => renderTermLinks(input.value));
+  explain.addEventListener("click", () => explainTerm(input.value));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") renderTermLinks(input.value);
+  });
+  renderGlossaryChips();
+}
+
+function renderTermLinks(term) {
+  const w = String(term || "").trim();
+  const host = document.getElementById("termLinks");
+  if (!host) return;
+  host.replaceChildren();
+  if (!w) return;
+  for (const d of TERM_DICTS) {
+    const a = document.createElement("a");
+    a.className = "ghost small";
+    a.href = d.url(w);
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = d.label;
+    a.style.cssText = "display:inline-block;padding:8px 14px;border:1px solid rgba(255,255,255,.12);border-radius:999px;text-decoration:none;color:inherit;font-size:.85rem";
+    host.appendChild(a);
+  }
+}
+
+async function explainTerm(term) {
+  const w = String(term || "").trim();
+  if (!w) return;
+  const out = document.getElementById("termExplainOut");
+  const disc = document.getElementById("termDisclaimer");
+  if (!out || !disc) return;
+  out.hidden = false;
+  disc.hidden = false;
+  out.textContent = "بيتم الشرح…";
+  const ctxText = (state.project && state.project.sourceText ? state.project.sourceText : ($("#quickText") ? $("#quickText").value : "")) || "";
+  try {
+    const text = await chatText({
+      messages: [
+        {
+          role: "system",
+          content:
+            "أنت معجمي ومترجم محترف. هتشرح معنى مصطلح في سياق النص اللي هيجيبه المستخدم: المعنى العام، المعنى داخل السياق، " +
+            "والترجمة المقترحة لو المصطلح بلغة مختلفة عن النص. اكتب في 3 إلى 5 سطور قصيرة، بلا حشو ولا مقدمات.",
+        },
+        { role: "user", content: `المصطلح: ${w}\nالنص للسياق:\n"""\n${String(ctxText).slice(0, 900)}\n"""` },
+      ],
+      temperature: 0.3,
+    });
+    out.textContent = String(text || "").trim() || "مفيش شرح متاح.";
+  } catch (e) {
+    out.textContent = "مش قادر أشرح دلوقتي. جرّب تاني.";
+  }
+}
+
+function renderGlossaryChips() {
+  const host = document.getElementById("termGlossary");
+  const title = document.getElementById("termGlossaryTitle");
+  if (!host || !title) return;
+  const terms = (state.project && state.project.analysis && state.project.analysis.keyTerms) || [];
+  host.replaceChildren();
+  if (!terms.length) { title.hidden = true; return; }
+  title.hidden = false;
+  for (const t of terms.slice(0, 20)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "ghost small";
+    b.textContent = t.term || "";
+    b.style.cssText = "padding:7px 12px;border:1px solid rgba(255,255,255,.12);border-radius:999px;font-size:.82rem";
+    b.addEventListener("click", () => {
+      const input = document.getElementById("termInput");
+      if (input) input.value = t.term || "";
+      renderTermLinks(t.term);
+    });
+    host.appendChild(b);
+  }
+}
+
 wireQuick();
+setupTermSearch();
 setView("simple");
 
 /* ------------------------------------------------------------
