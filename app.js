@@ -10,6 +10,7 @@ import {
   buildDocx, buildProjectTxt, buildReviewTxt, projectToDocxBlocks, reviewToDocxBlocks, zipStore,
   slugify, estimateTokens, projectMetaLines, analysisLines,
 } from "./lib.js";
+import { PROFILES, profileFor } from "./glossary.js";
 
 /* ------------------------------------------------------------
    1) ثوابت وإعدادات
@@ -2129,8 +2130,26 @@ const DOMAIN_HINTS = {
   academic: ["بحث", "دراسة", "منهجية", "فرضية", "المراجع", "study", "hypothesis", "methodology", "abstract", "citation"],
   marketing: ["تسويق", "علامة تجارية", "حملة", "إعلان", "براند", "campaign", "brand", "conversion", "audience"],
   journalistic: ["خبر", "مصدر", "تصريح", "تحقيق", "report", "spokesperson", "investigation", "press"],
-  engineering: ["هندس", "ضغط", "صيانة", "مواصفات", "load", "pressure", "maintenance", "specifications"]
+  engineering: ["هندس", "ضغط", "صيانة", "مواصفات", "load", "pressure", "maintenance", "specifications"],
+  religious: ["آية", "حديث", "فقه", "سورة", "شرع", "verse", "scripture", "jurisprudence", "worship"],
+  literary: ["شعر", "رواية", "قصة", "قصيدة", "سرد", "poem", "novel", "story", "verse novel", "prose"]
 };
+
+function customTerms() {
+  try {
+    const raw = localStorage.getItem("translationStudio.customTerms.v1");
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function effectiveDomain(text) {
+  const forced = optsDomain();
+  if (forced && PROFILES[forced]) return forced;
+  return detectDomain(text);
+}
 
 function detectDomain(text) {
   const t = String(text || "").toLowerCase();
@@ -2144,12 +2163,52 @@ function detectDomain(text) {
   return bestScore >= 2 ? best : "";
 }
 
+function glossaryMatches(text, domain) {
+  const prof = profileFor(domain);
+  const src = String(text || "");
+  const lower = src.toLowerCase();
+  const hits = [];
+  for (const [en, ar, banned, note] of prof.terms) {
+    const enHit = en && lower.includes(String(en).toLowerCase());
+    const arHit = ar && src.includes(String(ar).split(" / ")[0]);
+    if (enHit || arHit) {
+      let line = `${en} = ${ar}`;
+      if (banned) line += ` (ممنوع: ${banned})`;
+      if (note) line += ` — ${note}`;
+      hits.push(line);
+    }
+  }
+  return hits.slice(0, 30);
+}
+
 function detectGlossary(text) {
-  const d = detectDomain(text);
-  if (!d || !DOMAIN_TERMS[d]) return [];
-  return DOMAIN_TERMS[d].map(([ar, en]) => `${en} = ${ar}`);
+  const d = effectiveDomain(text);
+  const base = d ? glossaryMatches(text, d) : [];
+  const lower = String(text || "").toLowerCase();
+  const custom = customTerms()
+    .filter((x) => x && x.en && x.ar)
+    .filter((x) => lower.includes(String(x.en).toLowerCase()) || String(text || "").includes(String(x.ar)))
+    .map((x) => `${x.en} = ${x.ar}${x.banned ? " (ممنوع: " + x.banned + ")" : ""}`);
+  return base.concat(custom).slice(0, 34);
+}
+
+function profileRulesText(domain) {
+  const prof = profileFor(domain);
+  return prof && prof.rules && prof.rules.length ? prof.rules.join(" ") : "";
 }
 const LS_TONE = "translationStudio.tone.v1";
+const LS_LIT = "translationStudio.litStyle.v1";
+
+function literaryStyleLine() {
+  let v = "free";
+  try { v = localStorage.getItem(LS_LIT) || "free"; } catch (_) {}
+  if (v === "literal") return "أسلوب أدبي: حرفي أمين — التزم بالصورة والمعنى الأقرب للنص الأصلي حتى لو خسر الإيقاع.";
+  return "أسلوب أدبي: متحرر — الأولوية لروح النص والمجاز والإيقاع في العربية، مع الحفاظ على المعنى.";
+}
+
+function optsDomain() {
+  try { return localStorage.getItem("translationStudio.domain.v1") || ""; } catch (_) { return ""; }
+}
 
 function currentTone() {
   try {
@@ -2175,6 +2234,8 @@ function phaseSystem(mode, targetLang) {
       "اكتب اللي العربي هيقوله فعلًا في الموقف ده. أمثلة على الممنوع: «خذ مكان» بدل «حدث/وقع»، «جعل قرار» بدل «اتخذ قرار»، " +
       "«في نهاية اليوم» بدل «في النهاية»، «على أساس يومي» بدل «يوميًا»، «يقوم بعمل» بدل «يعمل»، و«لديه القدرة على» بدل «يقدر». " +
       (translationToneLine() ? translationToneLine() + " " : "") +
+      (profileRulesText(optsDomain()) ? profileRulesText(optsDomain()) + " " : "") +
+      (literaryStyleLine() ? literaryStyleLine() + " " : "") +
       'ترد بكائن JSON واحد فقط بالشكل: {"items":["..."]} بنفس عدد العناصر وبنفس الترتيب. ' +
       "ممنوع تدمج عنصرين أو تقسّم عنصر. العنصر الفاضي يرجّع فاضي. ممنوع تترجم الأرقام أو المعادلات أو الأكواد، وسيبها زي ما هي."
     );
@@ -2879,6 +2940,107 @@ function setupTermSearch() {
   toneWrap.appendChild(toneLabel);
   toneWrap.appendChild(toneSel);
   card.appendChild(toneWrap);
+
+  const domWrap = document.createElement("div");
+  domWrap.style.cssText = "margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap";
+  const domLabel = document.createElement("label");
+  domLabel.className = "muted small";
+  domLabel.textContent = "نوع النص (للتحكم في المسرد)";
+  const domSel = document.createElement("select");
+  domSel.style.cssText = toneSel.style.cssText;
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  autoOpt.textContent = "تلقائي";
+  domSel.appendChild(autoOpt);
+  for (const [key, prof] of Object.entries(PROFILES)) {
+    const o = document.createElement("option");
+    o.value = key;
+    o.textContent = prof.label;
+    domSel.appendChild(o);
+  }
+  domSel.value = optsDomain();
+  domSel.addEventListener("change", () => {
+    try { localStorage.setItem("translationStudio.domain.v1", domSel.value); } catch (_) {}
+    renderGlossaryPreview();
+  });
+  domWrap.appendChild(domLabel);
+  domWrap.appendChild(domSel);
+
+  const litLabel = document.createElement("label");
+  litLabel.className = "muted small";
+  litLabel.textContent = "أسلوب أدبي";
+  const litSel = document.createElement("select");
+  litSel.style.cssText = toneSel.style.cssText;
+  for (const [v, l] of [["free", "متحرر (افتراضي)"], ["literal", "حرفي أمين"]]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = l;
+    litSel.appendChild(o);
+  }
+  try { litSel.value = localStorage.getItem(LS_LIT) || "free"; } catch (_) {}
+  litSel.addEventListener("change", () => {
+    try { localStorage.setItem(LS_LIT, litSel.value); } catch (_) {}
+  });
+  domWrap.appendChild(litLabel);
+  domWrap.appendChild(litSel);
+  card.appendChild(domWrap);
+
+  const glBox = document.createElement("div");
+  glBox.id = "glossaryPreview";
+  glBox.style.cssText = "margin-top:12px";
+  card.appendChild(glBox);
+
+  const addRow = document.createElement("div");
+  addRow.style.cssText = "margin-top:10px;display:flex;gap:8px;flex-wrap:wrap";
+  const enIn = document.createElement("input");
+  enIn.id = "termEn";
+  enIn.placeholder = "English term";
+  enIn.dir = "ltr";
+  enIn.style.cssText = input.style.cssText + ";flex:1 1 140px";
+  const arIn = document.createElement("input");
+  arIn.id = "termAr";
+  arIn.placeholder = "المقابل العربي";
+  arIn.dir = "auto";
+  arIn.style.cssText = input.style.cssText + ";flex:1 1 140px";
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "ghost small";
+  addBtn.textContent = "أضف مصطلح";
+  addBtn.addEventListener("click", () => {
+    const en = enIn.value.trim();
+    const ar = arIn.value.trim();
+    if (!en || !ar) return;
+    const arr = customTerms();
+    arr.unshift({ en, ar });
+    try { localStorage.setItem("translationStudio.customTerms.v1", JSON.stringify(arr.slice(0, 200))); } catch (_) {}
+    enIn.value = "";
+    arIn.value = "";
+    renderGlossaryPreview();
+  });
+  addRow.appendChild(enIn);
+  addRow.appendChild(arIn);
+  addRow.appendChild(addBtn);
+  card.appendChild(addRow);
+  renderGlossaryPreview();
+}
+
+function renderGlossaryPreview() {
+  const box = document.getElementById("glossaryPreview");
+  if (!box) return;
+  const text = ($("#quickText") && $("#quickText").value) || "";
+  const d = effectiveDomain(text);
+  const used = detectGlossary(text);
+  box.replaceChildren();
+  const head = document.createElement("p");
+  head.className = "muted small";
+  head.style.margin = "0 0 6px";
+  head.textContent = "مسرد مصطلحات التخصص" + (d && PROFILES[d] ? " — " + PROFILES[d].label : " — عام") + (used.length ? ` (${used.length} مصطلح مطابق في النص)` : "");
+  box.appendChild(head);
+  const list = document.createElement("div");
+  list.style.cssText = "font-size:.8rem;line-height:1.9;color:#b9b5a8";
+  list.textContent = used.length ? used.join("\n") : "مفيش مصطلحات مطابقة لحد ما تكتب النص أو تحدد النوع.";
+  list.style.whiteSpace = "pre-wrap";
+  box.appendChild(list);
 }
 
 function renderTermLinks(term) {
